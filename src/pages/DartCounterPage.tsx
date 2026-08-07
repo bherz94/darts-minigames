@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "../hooks/useTranslation";
 import DartCounterStats from "../components/DartCounterStats";
 import { setBackInterceptor } from "../components/Header";
@@ -233,6 +233,9 @@ export default function DartCounterPage() {
   const [showResumeModal, setShowResumeModal] = useState(!!savedGame);
   const [historyPopupPlayer, setHistoryPopupPlayer] = useState<number | null>(null);
 
+  const playerCardRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const numpadRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     try {
       if (game) {
@@ -246,6 +249,34 @@ export default function DartCounterPage() {
   const gameInProgress = !!(game && !game.winner);
   const bullPending = !!(game && !game.winner && game.legStartPlayerIndex === null);
   const anyModalOpen = !!(bullPending || doubleOutConfirm || (game && game.legWinner) || leaveModalOpen || historyPopupPlayer !== null);
+
+  // Index of the card highlighted as "on throw", or null when no one is active
+  const activePlayerIndex =
+    game && !game.winner && !game.legWinner && game.legStartPlayerIndex !== null
+      ? game.currentPlayerIndex
+      : null;
+
+  // Keep the active player's card inside the band between the fixed header and
+  // the fixed numpad — with 4+ players it otherwise sits off-screen on its turn.
+  useEffect(() => {
+    if (activePlayerIndex === null || anyModalOpen) return;
+    const el = playerCardRefs.current[activePlayerIndex];
+    if (!el) return;
+
+    const HEADER_HEIGHT = 56; // Header.tsx: fixed bar, h-14
+    const MARGIN = 12;
+    const topBound = HEADER_HEIGHT + MARGIN;
+    const bottomBound = window.innerHeight - (numpadRef.current?.offsetHeight ?? 0) - MARGIN;
+
+    const rect = el.getBoundingClientRect();
+    let delta = 0;
+    if (rect.bottom > bottomBound) delta = rect.bottom - bottomBound;
+    // Align the top instead if the card is above the band, or too tall to fit in it
+    if (rect.top - delta < topBound) delta = rect.top - topBound;
+    if (delta === 0) return;
+
+    window.scrollBy({ top: delta, behavior: "smooth" });
+  }, [activePlayerIndex, anyModalOpen]);
 
   useEffect(() => {
     if (gameInProgress) {
@@ -717,7 +748,7 @@ export default function DartCounterPage() {
   return (
     <>
       <div className={anyModalOpen ? "pointer-events-none select-none blur-sm" : ""}>
-        <main className="mx-auto max-w-xl px-4 py-4 pb-80 md:py-5 md:pb-80">
+        <main className="mx-auto max-w-xl px-4 py-4 pb-96 md:py-5 md:pb-96">
           <div className="mb-5 w-full text-center">
             <h1 className="text-4xl font-bold tracking-tight">{t("counter.title")}</h1>
             {hasMatchFormat && (
@@ -732,10 +763,14 @@ export default function DartCounterPage() {
           <div className="space-y-3">
             {game.players.map((player, i) => {
               const isActive = i === game.currentPlayerIndex && !game.legWinner;
-              const recentHistory = player.history.slice(-3);
               const lastEntry = player.history[player.history.length - 1];
-              const showBustBadge = lastEntry?.bust && !isActive;
-              const notOpened = matchFormat.doubleIn && !player.hasOpenedScoring;
+
+              const legsSets =
+                showLegs || showSets
+                  ? [showLegs && `${player.legsWon}L`, showSets && `${player.setsWon}S`]
+                      .filter(Boolean)
+                      .join(" ")
+                  : null;
 
               const legVisits = player.history.length;
               const legAvg =
@@ -757,45 +792,84 @@ export default function DartCounterPage() {
               const dHit = player.history.filter((e) => e.doubleHit).length;
               const dPercent = dAttempted > 0 ? Math.round((dHit / dAttempted) * 100) : 0;
 
+              const stats = (
+                <>
+                  <span>
+                    Avg: {legAvg > 0 ? legAvg.toFixed(1) : "—"} /{" "}
+                    {overallAvg > 0 ? overallAvg.toFixed(1) : "—"}
+                  </span>
+                  {matchFormat.doubleOut && <span>D%: {dAttempted > 0 ? `${dPercent}%` : "—"}</span>}
+                  <span>Darts: {legVisits * 3}</span>
+                </>
+              );
+
+              // Waiting players collapse to a single row so the active card stands out
+              if (!isActive) {
+                return (
+                  <div
+                    key={player.name}
+                    ref={(el) => {
+                      playerCardRefs.current[i] = el;
+                    }}
+                    onClick={() => setHistoryPopupPlayer(i)}
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-2.5 transition"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-medium text-slate-400">
+                          {player.name}
+                        </span>
+                        {legsSets && <span className="text-xs text-slate-600">{legsSets}</span>}
+                        {matchFormat.doubleIn && player.hasOpenedScoring && (
+                          <span className="rounded bg-cyan-500/10 px-1.5 py-0.5 text-xs text-cyan-500/80">
+                            DI ✓
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap gap-x-2.5 text-xs text-slate-600">
+                        {stats}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2.5">
+                      {lastEntry &&
+                        (lastEntry.bust ? (
+                          <span className="rounded-lg bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-400">
+                            {t("counter.game.bust")}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-600">{lastEntry.value}</span>
+                        ))}
+                      <span className="text-2xl font-bold text-slate-300">{player.score}</span>
+                    </div>
+                  </div>
+                );
+              }
+
+              const recentHistory = player.history.slice(-3);
+              const notOpened = matchFormat.doubleIn && !player.hasOpenedScoring;
+
               return (
                 <div
                   key={player.name}
+                  ref={(el) => {
+                    playerCardRefs.current[i] = el;
+                  }}
                   onClick={() => setHistoryPopupPlayer(i)}
-                  className={[
-                    "cursor-pointer rounded-2xl border p-4 transition",
-                    isActive
-                      ? "border-cyan-500/60 bg-cyan-500/5"
-                      : "border-slate-700 bg-slate-900",
-                  ].join(" ")}
+                  className="cursor-pointer rounded-2xl border border-cyan-500/60 bg-cyan-500/5 p-4 transition"
                 >
                   <div className="flex items-start justify-between">
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-slate-400">{player.name}</span>
-                        {(showLegs || showSets) && (
-                          <span className="text-xs text-slate-500">
-                            {showLegs && `${player.legsWon}L`}
-                            {showLegs && showSets && " "}
-                            {showSets && `${player.setsWon}S`}
-                          </span>
-                        )}
+                        <span className="text-sm font-semibold text-cyan-300">{player.name}</span>
+                        {legsSets && <span className="text-xs text-slate-500">{legsSets}</span>}
                         {matchFormat.doubleIn && player.hasOpenedScoring && (
                           <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-xs text-cyan-400">
                             DI ✓
                           </span>
                         )}
                       </div>
-                      <div className="text-4xl font-black text-white">{player.score}</div>
-                      <div className="mt-1 flex gap-3 text-xs text-slate-500">
-                        <span>
-                          Avg: {legAvg > 0 ? legAvg.toFixed(1) : "—"} /{" "}
-                          {overallAvg > 0 ? overallAvg.toFixed(1) : "—"}
-                        </span>
-                        {matchFormat.doubleOut && (
-                          <span>D%: {dAttempted > 0 ? `${dPercent}%` : "—"}</span>
-                        )}
-                        <span>Darts: {legVisits * 3}</span>
-                      </div>
+                      <div className="text-5xl font-black text-white">{player.score}</div>
+                      <div className="mt-1 flex gap-3 text-xs text-slate-500">{stats}</div>
                       {recentHistory.length > 0 && (
                         <div className="mt-1 flex gap-3">
                           {recentHistory.map((entry, j) => (
@@ -811,14 +885,9 @@ export default function DartCounterPage() {
                         </div>
                       )}
                     </div>
-                    {showBustBadge && (
-                      <span className="rounded-lg bg-amber-500/10 px-2 py-1 text-xs font-medium text-amber-400">
-                        {t("counter.game.bust")}
-                      </span>
-                    )}
                   </div>
 
-                  {isActive && notOpened && (
+                  {notOpened && (
                     <div
                       onClick={(e) => e.stopPropagation()}
                       className="mt-3 flex items-center justify-between rounded-lg bg-slate-800 px-3 py-2"
@@ -849,14 +918,17 @@ export default function DartCounterPage() {
 
       {/* Fixed-bottom numpad */}
       {!anyModalOpen && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-700 bg-slate-900">
+        <div
+          ref={numpadRef}
+          className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-700 bg-slate-900"
+        >
           <div className="mx-auto max-w-xl px-3 py-3">
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-5 gap-2">
               <button
                 onClick={handleUndo}
                 disabled={!canUndo}
                 className={[
-                  "h-11 rounded-xl px-2 text-sm font-medium transition",
+                  "h-14 rounded-xl px-2 text-base font-medium transition",
                   canUndo
                     ? "bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30"
                     : "bg-slate-800 text-slate-600",
@@ -867,7 +939,7 @@ export default function DartCounterPage() {
               <button
                 onClick={() => numpadScoreValid && handleSubmitScore(numpadValue!)}
                 className={[
-                  "col-span-3 h-11 rounded-xl text-xl font-black tracking-wide transition",
+                  "col-span-3 h-14 rounded-xl text-3xl font-black tracking-wide transition",
                   numpadScoreValid
                     ? "bg-cyan-400 text-slate-950 hover:opacity-90"
                     : "bg-slate-800 text-slate-400",
@@ -879,7 +951,7 @@ export default function DartCounterPage() {
                 onClick={pressRest}
                 disabled={restValue === null || restValue < 0 || restValue > 180}
                 className={[
-                  "h-11 rounded-xl text-sm font-medium transition",
+                  "h-14 rounded-xl text-base font-medium transition",
                   restValue !== null && restValue >= 0 && restValue <= 180
                     ? "bg-slate-700 text-slate-200 hover:bg-slate-600"
                     : "bg-slate-800 text-slate-600",
@@ -890,7 +962,7 @@ export default function DartCounterPage() {
 
               <button
                 onClick={() => handleSubmitScore(26)}
-                className="h-11 rounded-xl border border-amber-500/40 bg-amber-500/10 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                className="h-16 rounded-xl border border-amber-500/40 bg-amber-500/10 text-base font-semibold text-amber-200 transition hover:bg-amber-500/20"
               >
                 26
               </button>
@@ -898,21 +970,21 @@ export default function DartCounterPage() {
                 <button
                   key={d}
                   onClick={() => pressDigit(d)}
-                  className="h-11 rounded-xl bg-slate-700 text-lg font-semibold text-white transition hover:bg-slate-600"
+                  className="h-16 rounded-xl bg-slate-700 text-2xl font-semibold text-white transition hover:bg-slate-600"
                 >
                   {d}
                 </button>
               ))}
               <button
                 onClick={() => handleSubmitScore(60)}
-                className="h-11 rounded-xl border border-amber-500/40 bg-amber-500/10 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                className="h-16 rounded-xl border border-amber-500/40 bg-amber-500/10 text-base font-semibold text-amber-200 transition hover:bg-amber-500/20"
               >
                 60
               </button>
 
               <button
                 onClick={() => handleSubmitScore(41)}
-                className="h-11 rounded-xl border border-amber-500/40 bg-amber-500/10 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                className="h-16 rounded-xl border border-amber-500/40 bg-amber-500/10 text-base font-semibold text-amber-200 transition hover:bg-amber-500/20"
               >
                 41
               </button>
@@ -920,21 +992,21 @@ export default function DartCounterPage() {
                 <button
                   key={d}
                   onClick={() => pressDigit(d)}
-                  className="h-11 rounded-xl bg-slate-700 text-lg font-semibold text-white transition hover:bg-slate-600"
+                  className="h-16 rounded-xl bg-slate-700 text-2xl font-semibold text-white transition hover:bg-slate-600"
                 >
                   {d}
                 </button>
               ))}
               <button
                 onClick={() => handleSubmitScore(85)}
-                className="h-11 rounded-xl border border-amber-500/40 bg-amber-500/10 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                className="h-16 rounded-xl border border-amber-500/40 bg-amber-500/10 text-base font-semibold text-amber-200 transition hover:bg-amber-500/20"
               >
                 85
               </button>
 
               <button
                 onClick={() => handleSubmitScore(45)}
-                className="h-11 rounded-xl border border-amber-500/40 bg-amber-500/10 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                className="h-16 rounded-xl border border-amber-500/40 bg-amber-500/10 text-base font-semibold text-amber-200 transition hover:bg-amber-500/20"
               >
                 45
               </button>
@@ -942,34 +1014,34 @@ export default function DartCounterPage() {
                 <button
                   key={d}
                   onClick={() => pressDigit(d)}
-                  className="h-11 rounded-xl bg-slate-700 text-lg font-semibold text-white transition hover:bg-slate-600"
+                  className="h-16 rounded-xl bg-slate-700 text-2xl font-semibold text-white transition hover:bg-slate-600"
                 >
                   {d}
                 </button>
               ))}
               <button
                 onClick={() => handleSubmitScore(100)}
-                className="h-11 rounded-xl border border-amber-500/40 bg-amber-500/10 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                className="h-16 rounded-xl border border-amber-500/40 bg-amber-500/10 text-base font-semibold text-amber-200 transition hover:bg-amber-500/20"
               >
                 100
               </button>
 
               <button
                 onClick={() => setNumpadInput("")}
-                className="h-11 rounded-xl border border-rose-500/40 bg-rose-500/10 text-sm font-semibold text-rose-300 transition hover:bg-rose-500/20"
+                className="h-16 rounded-xl border border-rose-500/40 bg-rose-500/10 text-base font-semibold text-rose-300 transition hover:bg-rose-500/20"
               >
                 {t("counter.game.clear")}
               </button>
               <button
                 onClick={() => pressDigit(0)}
-                className="col-span-2 h-11 rounded-xl bg-slate-700 text-lg font-semibold text-white transition hover:bg-slate-600"
+                className="col-span-2 h-16 rounded-xl bg-slate-700 text-2xl font-semibold text-white transition hover:bg-slate-600"
               >
                 0
               </button>
               <button
                 onClick={numpadInput === "" ? pressNoScore : () => numpadScoreValid && handleSubmitScore(numpadValue!)}
                 className={[
-                  "col-span-2 h-11 rounded-xl text-sm font-semibold transition",
+                  "col-span-2 h-16 rounded-xl text-base font-semibold transition",
                   numpadInput === ""
                     ? "border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
                     : numpadScoreValid
@@ -1008,7 +1080,7 @@ export default function DartCounterPage() {
       {/* Score history popup */}
       {historyPopupPlayer !== null && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 px-4 pb-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4 py-4"
           onClick={() => setHistoryPopupPlayer(null)}
         >
           <div
