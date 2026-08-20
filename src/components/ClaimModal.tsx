@@ -1,10 +1,12 @@
 import { useTranslation } from "../hooks/useTranslation";
 import { type Claim, type PlayerSymbol } from "../utils/gameLogic";
+import { type PlayerRef } from "../utils/profiles";
+import PlayerAvatar from "./PlayerAvatar";
 
 interface ClaimModalProps {
   number: number;
   currentClaim: Claim;
-  players: { X: string; O: string };
+  players: { X: PlayerRef; O: PlayerRef };
   onClaim: (symbol: PlayerSymbol) => void;
   onUnclaim: () => void;
   onClose: () => void;
@@ -30,34 +32,48 @@ export default function ClaimModal({
           {!currentClaim
             ? t("claim.selectWhoCheckedOut")
             : t("claim.currentlyClaimedBy", {
-                name: currentClaim === "X" ? players.X : players.O,
+                name: currentClaim === "X" ? players.X.name : players.O.name,
               })}
         </p>
         <div className="mt-6 grid gap-3">
-          <button
-            onClick={() => onClaim("X")}
-            className={[
-              "rounded-xl border px-4 py-4 text-left transition",
-              currentClaim === "X"
-                ? "border-cyan-400 bg-cyan-500/20"
-                : "border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20",
-            ].join(" ")}
-          >
-            <div className="text-sm text-cyan-300">X</div>
-            <div className="text-lg font-semibold text-white">{players.X}</div>
-          </button>
-          <button
-            onClick={() => onClaim("O")}
-            className={[
-              "rounded-xl border px-4 py-4 text-left transition",
-              currentClaim === "O"
-                ? "border-pink-400 bg-pink-500/20"
-                : "border-pink-500/40 bg-pink-500/10 hover:bg-pink-500/20",
-            ].join(" ")}
-          >
-            <div className="text-sm text-pink-300">O</div>
-            <div className="text-lg font-semibold text-white">{players.O}</div>
-          </button>
+          {(["X", "O"] as const).map((symbol) => {
+            const player = players[symbol];
+            const claimed = currentClaim === symbol;
+            return (
+              <button
+                key={symbol}
+                onClick={() => onClaim(symbol)}
+                className={[
+                  "flex items-center gap-3 rounded-xl border px-4 py-4 text-left transition",
+                  symbol === "X"
+                    ? claimed
+                      ? "border-cyan-400 bg-cyan-500/20"
+                      : "border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20"
+                    : claimed
+                      ? "border-pink-400 bg-pink-500/20"
+                      : "border-pink-500/40 bg-pink-500/10 hover:bg-pink-500/20",
+                ].join(" ")}
+              >
+                <PlayerAvatar
+                  name={player.name}
+                  id={player.id}
+                  avatar={player.avatar}
+                  sizeClass="h-11 w-11"
+                  textClass="text-sm"
+                />
+                <div className="min-w-0">
+                  <div
+                    className={["text-sm", symbol === "X" ? "text-cyan-300" : "text-pink-300"].join(
+                      " ",
+                    )}
+                  >
+                    {symbol}
+                  </div>
+                  <div className="truncate text-lg font-semibold text-white">{player.name}</div>
+                </div>
+              </button>
+            );
+          })}
         </div>
         {currentClaim && (
           <button

@@ -1,16 +1,42 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "../hooks/useTranslation";
 import DartCounterStats from "../components/DartCounterStats";
 import { setBackInterceptor } from "../components/Header";
+import { caller } from "../utils/caller";
+import { clipsForThrow, isFinishRange } from "../utils/callerCues";
+import { minDartsToFinish } from "../utils/checkouts";
 import {
   CounterGame,
   CounterPlayer,
   HistoryEntry,
   LegHistory,
   MatchFormat,
+  playerName,
 } from "../utils/dartCounterTypes";
+import { buildStoredMatch, saveMatch } from "../utils/matchHistory";
+import { PlayerRef, onProfilesChanged, syncAllToProfiles } from "../utils/profiles";
+import PlayerAvatar from "../components/PlayerAvatar";
+import ProfileModal from "../components/ProfileModal";
 
 const COUNTER_STORAGE_KEY = "darts-counter-gamestate";
+const CALLER_MUTED_KEY = "darts-counter-caller-muted";
+
+function loadCallerMuted(): boolean {
+  try {
+    return window.localStorage.getItem(CALLER_MUTED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Autoplay stays blocked until a real user gesture, so every entry point into a
+ * live game (start, resume, play again) has to prime the caller.
+ */
+function wakeCaller() {
+  caller.unlock();
+  caller.preloadCommon();
+}
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -86,27 +112,40 @@ function hydrateGame(raw: unknown): CounterGame | null {
   const currentSet = typeof raw.currentSet === "number" && raw.currentSet >= 1 ? raw.currentSet : 1;
   const currentLeg = typeof raw.currentLeg === "number" && raw.currentLeg >= 1 ? raw.currentLeg : 1;
 
+  const hydratedPlayers: CounterPlayer[] = players.map((p) => {
+    const player = p as Record<string, unknown>;
+    const completedLegsRaw = Array.isArray(player.completedLegs) ? player.completedLegs : [];
+    return {
+      // Games saved before profiles existed fall back to the name as identity.
+      id: typeof player.id === "string" && player.id ? player.id : (player.name as string),
+      name: player.name as string,
+      avatar: typeof player.avatar === "string" ? player.avatar : undefined,
+      score: player.score as number,
+      history: (Array.isArray(player.history) ? player.history : []).map(hydrateEntry),
+      legsWon: typeof player.legsWon === "number" ? player.legsWon : 0,
+      setsWon: typeof player.setsWon === "number" ? player.setsWon : 0,
+      hasOpenedScoring:
+        typeof player.hasOpenedScoring === "boolean"
+          ? player.hasOpenedScoring
+          : !matchFormat.doubleIn,
+      completedLegs: completedLegsRaw
+        .map(hydrateLeg)
+        .filter((l): l is LegHistory => l !== null),
+    };
+  });
+
+  // A leg winner pending its overlay is stored by id; legacy saves hold a name.
+  const legWinnerId =
+    typeof raw.legWinnerId === "string"
+      ? raw.legWinnerId
+      : typeof raw.legWinner === "string"
+        ? (hydratedPlayers.find((p) => p.name === raw.legWinner)?.id ?? null)
+        : null;
+
   return {
     startingScore,
     matchFormat,
-    players: players.map((p) => {
-      const player = p as Record<string, unknown>;
-      const completedLegsRaw = Array.isArray(player.completedLegs) ? player.completedLegs : [];
-      return {
-        name: player.name as string,
-        score: player.score as number,
-        history: (Array.isArray(player.history) ? player.history : []).map(hydrateEntry),
-        legsWon: typeof player.legsWon === "number" ? player.legsWon : 0,
-        setsWon: typeof player.setsWon === "number" ? player.setsWon : 0,
-        hasOpenedScoring:
-          typeof player.hasOpenedScoring === "boolean"
-            ? player.hasOpenedScoring
-            : !matchFormat.doubleIn,
-        completedLegs: completedLegsRaw
-          .map(hydrateLeg)
-          .filter((l): l is LegHistory => l !== null),
-      };
-    }),
+    players: hydratedPlayers,
     currentPlayerIndex,
     legStartPlayerIndex:
       raw.legStartPlayerIndex === null
@@ -116,9 +155,12 @@ function hydrateGame(raw: unknown): CounterGame | null {
           : currentPlayerIndex,
     currentSet,
     currentLeg,
-    legWinner: typeof raw.legWinner === "string" ? raw.legWinner : null,
+    legWinnerId: hydratedPlayers.some((p) => p.id === legWinnerId) ? legWinnerId : null,
     legWinnerWonSet: !!raw.legWinnerWonSet,
-    winner: winner != null ? String(winner) : null,
+    winnerId:
+      typeof raw.winnerId === "string"
+        ? raw.winnerId
+        : (hydratedPlayers.find((p) => p.name === winner)?.id ?? null),
     inProgress: !!raw.inProgress,
     lastSnapshot: null,
   };
@@ -140,17 +182,17 @@ function loadSavedGame(): CounterGame | null {
 }
 
 function validateSetup(
-  names: string[],
+  slots: (PlayerRef | null)[],
   bestOfLegs: string,
   bestOfSets: string,
   t: (key: string) => string,
 ): { valid: boolean; error: string } {
-  const trimmed = names.map((n) => n.trim());
-  if (!trimmed.every((n) => n.length > 0)) {
-    return { valid: false, error: t("counter.validation.emptyName") };
+  const chosen = slots.filter((s): s is PlayerRef => s !== null);
+  if (chosen.length !== slots.length) {
+    return { valid: false, error: t("counter.validation.emptySlot") };
   }
-  if (new Set(trimmed).size !== trimmed.length) {
-    return { valid: false, error: t("counter.validation.duplicateNames") };
+  if (new Set(chosen.map((s) => s.id)).size !== chosen.length) {
+    return { valid: false, error: t("counter.validation.duplicateProfiles") };
   }
   const legs = parseInt(bestOfLegs, 10);
   if (!Number.isInteger(legs) || legs < 1) {
@@ -183,20 +225,20 @@ function applyLegWin(updatedGame: CounterGame, winnerIdx: number): CounterGame {
       return {
         ...updatedGame,
         players: newPlayers,
-        winner: player.name,
+        winnerId: player.id,
         inProgress: false,
-        legWinner: null,
+        legWinnerId: null,
         legWinnerWonSet: false,
       };
     }
 
-    return { ...updatedGame, players: newPlayers, legWinner: player.name, legWinnerWonSet: true };
+    return { ...updatedGame, players: newPlayers, legWinnerId: player.id, legWinnerWonSet: true };
   }
 
   const newPlayers = updatedGame.players.map((p, i) =>
     i === winnerIdx ? { ...p, legsWon: newLegsWon } : p,
   );
-  return { ...updatedGame, players: newPlayers, legWinner: player.name, legWinnerWonSet: false };
+  return { ...updatedGame, players: newPlayers, legWinnerId: player.id, legWinnerWonSet: false };
 }
 
 export default function DartCounterPage() {
@@ -204,8 +246,11 @@ export default function DartCounterPage() {
 
   const [savedGame] = useState<CounterGame | null>(loadSavedGame);
 
-  const [playerNames, setPlayerNames] = useState<string[]>(() =>
-    savedGame ? savedGame.players.map((p) => p.name) : ["", ""],
+  // One entry per seat; null means "no profile chosen yet".
+  const [playerSlots, setPlayerSlots] = useState<(PlayerRef | null)[]>(() =>
+    savedGame
+      ? savedGame.players.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar }))
+      : [null, null],
   );
   const [startingScore, setStartingScore] = useState<301 | 501>(() =>
     savedGame ? savedGame.startingScore : 501,
@@ -218,7 +263,7 @@ export default function DartCounterPage() {
   );
   const [doubleIn, setDoubleIn] = useState(() => (savedGame ? savedGame.matchFormat.doubleIn : false));
   const [doubleOut, setDoubleOut] = useState(() =>
-    savedGame ? savedGame.matchFormat.doubleOut : false,
+    savedGame ? savedGame.matchFormat.doubleOut : true,
   );
 
   const [game, setGame] = useState<CounterGame | null>(null);
@@ -232,9 +277,31 @@ export default function DartCounterPage() {
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [showResumeModal, setShowResumeModal] = useState(!!savedGame);
   const [historyPopupPlayer, setHistoryPopupPlayer] = useState<number | null>(null);
+  const [callerMuted, setCallerMuted] = useState(loadCallerMuted);
+  /** Seat index whose profile picker is open, or "manage" for the profile manager. */
+  const [profileModal, setProfileModal] = useState<number | "manage" | null>(null);
 
   const playerCardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const numpadRef = useRef<HTMLDivElement | null>(null);
+  const announcedTurnRef = useRef<string | null>(null);
+
+  // The two-player layout sizes itself against the fixed numpad, so its height
+  // has to be a real measurement rather than a guess baked into a class.
+  const [numpadHeight, setNumpadHeight] = useState(368);
+
+  const attachNumpad = useCallback((el: HTMLDivElement | null) => {
+    numpadRef.current = el;
+    if (el) setNumpadHeight(el.offsetHeight);
+  }, []);
+
+  useEffect(() => {
+    function onResize() {
+      const h = numpadRef.current?.offsetHeight;
+      if (h) setNumpadHeight(h);
+    }
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => {
     try {
@@ -246,20 +313,82 @@ export default function DartCounterPage() {
     }
   }, [game]);
 
-  const gameInProgress = !!(game && !game.winner);
-  const bullPending = !!(game && !game.winner && game.legStartPlayerIndex === null);
-  const anyModalOpen = !!(bullPending || doubleOutConfirm || (game && game.legWinner) || leaveModalOpen || historyPopupPlayer !== null);
+  useEffect(() => {
+    caller.setMuted(callerMuted);
+    try {
+      window.localStorage.setItem(CALLER_MUTED_KEY, String(callerMuted));
+    } catch {
+      // ignore storage write failures
+    }
+  }, [callerMuted]);
+
+  // Leaving the counter should not leave a call talking over the next screen.
+  useEffect(() => () => caller.stop(), []);
+
+  // Renaming a profile mid-match should relabel the seats immediately. Slots and
+  // players are only caches of the profile store, keyed by the profile id.
+  useEffect(
+    () =>
+      onProfilesChanged(() => {
+        setPlayerSlots((prev) => {
+          const chosen = prev.filter((s): s is PlayerRef => s !== null);
+          const synced = syncAllToProfiles(chosen);
+          if (synced === chosen) return prev;
+          let n = 0;
+          return prev.map((s) => (s === null ? null : synced[n++]));
+        });
+        setGame((prev) => {
+          if (!prev) return prev;
+          const players = syncAllToProfiles(prev.players);
+          return players === prev.players ? prev : { ...prev, players };
+        });
+      }),
+    [],
+  );
+
+  const gameInProgress = !!(game && !game.winnerId);
+  // Head-to-head fits two full cards side by side in the space above the numpad;
+  // three or more fall back to the scrolling stack.
+  const twoPlayer = !!game && game.players.length === 2;
+  const bullPending = !!(game && !game.winnerId && game.legStartPlayerIndex === null);
+  // A checkout of 110 cannot have come off the first dart; anything below the
+  // minimum is not an option the player could have thrown.
+  const minFinishDart = doubleOutConfirm
+    ? (minDartsToFinish(doubleOutConfirm.effectiveScore, true) ?? 1)
+    : 1;
+  const finishDartOptions = ([1, 2, 3] as const).filter((n) => n >= minFinishDart);
+
+  const anyModalOpen = !!(bullPending || doubleOutConfirm || (game && game.legWinnerId) || leaveModalOpen || historyPopupPlayer !== null);
 
   // Index of the card highlighted as "on throw", or null when no one is active
   const activePlayerIndex =
-    game && !game.winner && !game.legWinner && game.legStartPlayerIndex !== null
+    game && !game.winnerId && !game.legWinnerId && game.legStartPlayerIndex !== null
       ? game.currentPlayerIndex
       : null;
+
+  // "You require ..." when the player coming on throw can finish this visit.
+  const onThrowScore =
+    game && activePlayerIndex !== null ? game.players[activePlayerIndex].score : null;
+  const onThrowDoubleOut = !!game?.matchFormat.doubleOut;
+
+  useEffect(() => {
+    // Announce once per turn: the key is set even when nothing is announced, so
+    // the same player coming back on throw is a new turn, while StrictMode's
+    // double-invoked mount effect is not.
+    const turnKey = `${activePlayerIndex}:${onThrowScore}`;
+    if (announcedTurnRef.current === turnKey) return;
+    announcedTurnRef.current = turnKey;
+
+    if (activePlayerIndex === null || onThrowScore === null) return;
+    if (!isFinishRange(onThrowScore, onThrowDoubleOut)) return;
+
+    void caller.require(onThrowScore);
+  }, [activePlayerIndex, onThrowScore, onThrowDoubleOut]);
 
   // Keep the active player's card inside the band between the fixed header and
   // the fixed numpad — with 4+ players it otherwise sits off-screen on its turn.
   useEffect(() => {
-    if (activePlayerIndex === null || anyModalOpen) return;
+    if (activePlayerIndex === null || anyModalOpen || twoPlayer) return;
     const el = playerCardRefs.current[activePlayerIndex];
     if (!el) return;
 
@@ -276,7 +405,7 @@ export default function DartCounterPage() {
     if (delta === 0) return;
 
     window.scrollBy({ top: delta, behavior: "smooth" });
-  }, [activePlayerIndex, anyModalOpen]);
+  }, [activePlayerIndex, anyModalOpen, twoPlayer]);
 
   useEffect(() => {
     if (gameInProgress) {
@@ -287,8 +416,8 @@ export default function DartCounterPage() {
     return () => setBackInterceptor(null);
   }, [gameInProgress]);
 
-  const setupValidation = validateSetup(playerNames, bestOfLegs, bestOfSets, t);
-  const anyNameEntered = playerNames.some((n) => n.trim().length > 0);
+  const setupValidation = validateSetup(playerSlots, bestOfLegs, bestOfSets, t);
+  const anySlotFilled = playerSlots.some((s) => s !== null);
 
   const numpadValue = numpadInput === "" ? null : parseInt(numpadInput, 10);
   const numpadScoreValid = numpadValue !== null && numpadValue >= 0 && numpadValue <= 180;
@@ -319,14 +448,17 @@ export default function DartCounterPage() {
 
   function handleStartGame() {
     if (!setupValidation.valid) return;
+    wakeCaller();
     const legs = parseInt(bestOfLegs, 10);
     const sets = parseInt(bestOfSets, 10);
     const fmt: MatchFormat = { bestOfSets: sets, bestOfLegs: legs, doubleIn, doubleOut };
     setGame({
       startingScore,
       matchFormat: fmt,
-      players: playerNames.map((name) => ({
-        name: name.trim(),
+      players: playerSlots.filter((s): s is PlayerRef => s !== null).map((slot) => ({
+        id: slot.id,
+        name: slot.name,
+        avatar: slot.avatar,
         score: startingScore,
         history: [],
         legsWon: 0,
@@ -338,9 +470,9 @@ export default function DartCounterPage() {
       legStartPlayerIndex: null,
       currentSet: 1,
       currentLeg: 1,
-      legWinner: null,
+      legWinnerId: null,
       legWinnerWonSet: false,
-      winner: null,
+      winnerId: null,
       inProgress: true,
       lastSnapshot: null,
     });
@@ -350,6 +482,7 @@ export default function DartCounterPage() {
 
   function handleBullWinner(idx: number) {
     if (!game) return;
+    void caller.call("game-on");
     setGame({ ...game, legStartPlayerIndex: idx, currentPlayerIndex: idx });
   }
 
@@ -396,7 +529,30 @@ export default function DartCounterPage() {
 
     if (isWin) {
       nextGame = applyLegWin(nextGame, idx);
+      // A finished match is archived right away — the stats screen has no undo,
+      // so this is the last point where the full leg history is in hand.
+      if (nextGame.winnerId) {
+        saveMatch(buildStoredMatch(nextGame, Date.now()));
+      }
     }
+
+    const win = !isWin
+      ? null
+      : nextGame.winnerId
+        ? "match"
+        : nextGame.legWinnerWonSet
+          ? "set"
+          : "leg";
+
+    void caller.sequence(
+      clipsForThrow({
+        score: effectiveScore,
+        bust: isBust,
+        noScore: entry.noScore,
+        win,
+        dartsThrown,
+      }),
+    );
 
     setGame(nextGame);
     setDoubleInHit(false);
@@ -404,7 +560,7 @@ export default function DartCounterPage() {
   }
 
   function handleSubmitScore(score: number, extras: { noScore?: boolean } = {}) {
-    if (!game || game.winner || game.legWinner) return;
+    if (!game || game.winnerId || game.legWinnerId) return;
     if (score < 0 || score > 180) return;
 
     const idx = game.currentPlayerIndex;
@@ -427,6 +583,15 @@ export default function DartCounterPage() {
     const isBust = newScore < 0 || (matchFormat.doubleOut && newScore === 1);
 
     if (!isBust && newScore === 0 && matchFormat.doubleOut) {
+      // A 170 finish can only have come off the third dart, so there is nothing
+      // to ask; the picker is skipped whenever one answer is the only one.
+      if (minDartsToFinish(effectiveScore, true) === 3) {
+        commitThrow(idx, effectiveScore, false, opensScoring, {
+          doubleHit: true,
+          finishingDart: 3,
+        });
+        return;
+      }
       setDoubleOutConfirm({ idx, effectiveScore, opensScoring });
       return;
     }
@@ -442,7 +607,9 @@ export default function DartCounterPage() {
   }
 
   function handleNextLeg() {
-    if (!game?.legWinner) return;
+    if (!game?.legWinnerId) return;
+    caller.stop();
+    void caller.call("leg-start");
     setGame({
       ...game,
       players: game.players.map((p) => {
@@ -450,7 +617,7 @@ export default function DartCounterPage() {
           history: p.history,
           setNum: game.currentSet,
           legNum: game.currentLeg,
-          won: p.name === game.legWinner,
+          won: p.id === game.legWinnerId,
         };
         return {
           ...p,
@@ -464,7 +631,7 @@ export default function DartCounterPage() {
       legStartPlayerIndex: ((game.legStartPlayerIndex ?? 0) + 1) % game.players.length,
       currentLeg: game.legWinnerWonSet ? 1 : game.currentLeg + 1,
       currentSet: game.legWinnerWonSet ? game.currentSet + 1 : game.currentSet,
-      legWinner: null,
+      legWinnerId: null,
       legWinnerWonSet: false,
       lastSnapshot: null,
     });
@@ -474,6 +641,7 @@ export default function DartCounterPage() {
 
   function handleUndo() {
     if (!game?.lastSnapshot) return;
+    caller.stop();
     setGame(game.lastSnapshot);
     setNumpadInput("");
     setDoubleInHit(false);
@@ -481,8 +649,9 @@ export default function DartCounterPage() {
   }
 
   function goToSetup() {
+    caller.stop();
     if (game) {
-      setPlayerNames(game.players.map((p) => p.name));
+      setPlayerSlots(game.players.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar })));
       setStartingScore(game.startingScore);
       setBestOfLegs(String(game.matchFormat.bestOfLegs));
       setBestOfSets(String(game.matchFormat.bestOfSets));
@@ -500,10 +669,13 @@ export default function DartCounterPage() {
 
   function handlePlayAgain() {
     if (!game) return;
+    wakeCaller();
     setGame({
       ...game,
       players: game.players.map((p) => ({
+        id: p.id,
         name: p.name,
+        avatar: p.avatar,
         score: game.startingScore,
         history: [],
         legsWon: 0,
@@ -515,9 +687,9 @@ export default function DartCounterPage() {
       legStartPlayerIndex: null,
       currentSet: 1,
       currentLeg: 1,
-      legWinner: null,
+      legWinnerId: null,
       legWinnerWonSet: false,
-      winner: null,
+      winnerId: null,
       inProgress: true,
       lastSnapshot: null,
     });
@@ -575,25 +747,54 @@ export default function DartCounterPage() {
               </div>
             </div>
 
+            <div className="mb-3 flex items-center justify-between">
+              <label className="text-sm text-slate-300">{t("counter.setup.players")}</label>
+              <button
+                onClick={() => setProfileModal("manage")}
+                className="text-xs text-cyan-400 transition hover:text-cyan-300"
+              >
+                {t("profiles.manage")}
+              </button>
+            </div>
+
             <div className="mb-5 space-y-2">
-              {playerNames.map((name, i) => (
+              {playerSlots.map((slot, i) => (
                 <div key={i} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => {
-                      const next = [...playerNames];
-                      next[i] = e.target.value;
-                      setPlayerNames(next);
-                    }}
-                    enterKeyHint="next"
-                    placeholder={t("counter.setup.playerPlaceholder", { n: i + 1 })}
-                    className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 outline-none transition focus:border-cyan-400"
-                  />
+                  <button
+                    onClick={() => setProfileModal(i)}
+                    className={[
+                      "flex min-w-0 flex-1 items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition",
+                      slot
+                        ? "border-slate-700 bg-slate-950 hover:border-cyan-500/50"
+                        : "border-dashed border-slate-600 bg-transparent hover:border-slate-500",
+                    ].join(" ")}
+                  >
+                    {slot ? (
+                      <>
+                        <PlayerAvatar
+                          name={slot.name}
+                          id={slot.id}
+                          avatar={slot.avatar}
+                          sizeClass="h-9 w-9"
+                          textClass="text-sm"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium">{slot.name}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-dashed border-slate-600 text-slate-500">
+                          +
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-slate-500">
+                          {t("counter.setup.pickProfile", { n: i + 1 })}
+                        </span>
+                      </>
+                    )}
+                  </button>
                   {i >= 2 && (
                     <button
-                      onClick={() => setPlayerNames((prev) => prev.filter((_, j) => j !== i))}
-                      aria-label="Remove player"
+                      onClick={() => setPlayerSlots((prev) => prev.filter((_, j) => j !== i))}
+                      aria-label={t("counter.setup.removePlayer")}
                       className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 text-slate-400 transition hover:bg-slate-700 hover:text-white"
                     >
                       ×
@@ -603,9 +804,9 @@ export default function DartCounterPage() {
               ))}
             </div>
 
-            {playerNames.length < 6 && (
+            {playerSlots.length < 6 && (
               <button
-                onClick={() => setPlayerNames((prev) => [...prev, ""])}
+                onClick={() => setPlayerSlots((prev) => [...prev, null])}
                 className="mb-5 w-full rounded-xl border border-dashed border-slate-600 px-4 py-3 text-sm text-slate-400 transition hover:border-slate-500 hover:text-slate-300"
               >
                 + {t("counter.setup.addPlayer")}
@@ -676,9 +877,28 @@ export default function DartCounterPage() {
                   />
                 </button>
               </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-slate-300">{t("counter.setup.caller")}</span>
+                <button
+                  type="button"
+                  onClick={() => setCallerMuted((v) => !v)}
+                  aria-label={t("counter.setup.caller")}
+                  className={[
+                    "relative flex h-6 w-11 items-center rounded-full transition-colors",
+                    !callerMuted ? "bg-cyan-500" : "bg-slate-600",
+                  ].join(" ")}
+                >
+                  <span
+                    className={[
+                      "absolute h-4 w-4 rounded-full bg-white transition-transform",
+                      !callerMuted ? "translate-x-6" : "translate-x-1",
+                    ].join(" ")}
+                  />
+                </button>
+              </div>
             </div>
 
-            {anyNameEntered && setupValidation.error && (
+            {anySlotFilled && setupValidation.error && (
               <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">
                 {setupValidation.error}
               </div>
@@ -697,7 +917,43 @@ export default function DartCounterPage() {
               {t("counter.setup.startGame")}
             </button>
           </div>
+
+          <button
+            onClick={() => {
+              window.location.hash = "/dartcounter/history";
+            }}
+            className="mt-4 w-full rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-sm font-medium text-slate-300 transition hover:bg-slate-800"
+          >
+            {t("counter.archive.open")}
+          </button>
         </main>
+
+        {profileModal !== null && (
+          <ProfileModal
+            onSelect={
+              profileModal === "manage"
+                ? undefined
+                : (profile) => {
+                    setPlayerSlots((prev) =>
+                      prev.map((s, j) =>
+                        j === profileModal
+                          ? { id: profile.id, name: profile.name, avatar: profile.avatar }
+                          : s,
+                      ),
+                    );
+                    setProfileModal(null);
+                  }
+            }
+            disabledIds={
+              profileModal === "manage"
+                ? []
+                : playerSlots
+                    .filter((s, j): s is PlayerRef => s !== null && j !== profileModal)
+                    .map((s) => s.id)
+            }
+            onClose={() => setProfileModal(null)}
+          />
+        )}
 
         {showResumeModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4">
@@ -707,6 +963,7 @@ export default function DartCounterPage() {
               <div className="mt-6 grid gap-3">
                 <button
                   onClick={() => {
+                    wakeCaller();
                     if (savedGame) setGame(savedGame);
                     setShowResumeModal(false);
                   }}
@@ -732,7 +989,7 @@ export default function DartCounterPage() {
   }
 
   // Stats screen (match over)
-  if (game.winner) {
+  if (game.winnerId) {
     return <DartCounterStats game={game} onPlayAgain={handlePlayAgain} onNewGame={goToSetup} />;
   }
 
@@ -748,9 +1005,38 @@ export default function DartCounterPage() {
   return (
     <>
       <div className={anyModalOpen ? "pointer-events-none select-none blur-sm" : ""}>
-        <main className="mx-auto max-w-xl px-4 py-4 pb-96 md:py-5 md:pb-96">
-          <div className="mb-5 w-full text-center">
+        <main
+          className={
+            twoPlayer
+              ? "mx-auto flex max-w-3xl flex-col px-4 py-4 md:py-5"
+              : "mx-auto max-w-xl px-4 py-4 pb-96 md:py-5 md:pb-96"
+          }
+          style={
+            twoPlayer
+              ? { height: "calc(100dvh - 3.5rem)", paddingBottom: numpadHeight + 12 }
+              : undefined
+          }
+        >
+          <div
+            className={[
+              "relative w-full text-center",
+              twoPlayer ? "mb-3 shrink-0" : "mb-5",
+            ].join(" ")}
+          >
             <h1 className="text-4xl font-bold tracking-tight">{t("counter.title")}</h1>
+            <button
+              onClick={() => setCallerMuted((v) => !v)}
+              aria-label={t("counter.setup.caller")}
+              aria-pressed={!callerMuted}
+              className={[
+                "absolute right-0 top-0 flex h-10 w-10 items-center justify-center rounded-xl border text-lg transition",
+                callerMuted
+                  ? "border-slate-700 bg-slate-900 text-slate-500 hover:bg-slate-800"
+                  : "border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20",
+              ].join(" ")}
+            >
+              {callerMuted ? "🔇" : "🔊"}
+            </button>
             {hasMatchFormat && (
               <div className="mt-1 text-sm text-slate-400">
                 {showSets && t("counter.game.set", { n: game.currentSet })}
@@ -760,9 +1046,9 @@ export default function DartCounterPage() {
             )}
           </div>
 
-          <div className="space-y-3">
+          <div className={twoPlayer ? "grid min-h-0 flex-1 grid-cols-2 gap-3" : "space-y-3"}>
             {game.players.map((player, i) => {
-              const isActive = i === game.currentPlayerIndex && !game.legWinner;
+              const isActive = i === game.currentPlayerIndex && !game.legWinnerId;
               const lastEntry = player.history[player.history.length - 1];
 
               const legsSets =
@@ -803,17 +1089,133 @@ export default function DartCounterPage() {
                 </>
               );
 
-              // Waiting players collapse to a single row so the active card stands out
-              if (!isActive) {
+              const recentHistory = player.history.slice(-3);
+              const notOpened = matchFormat.doubleIn && !player.hasOpenedScoring;
+
+              // Head-to-head: both players keep a full card, the active one lit up
+              if (twoPlayer) {
                 return (
                   <div
-                    key={player.name}
+                    key={player.id}
                     ref={(el) => {
                       playerCardRefs.current[i] = el;
                     }}
                     onClick={() => setHistoryPopupPlayer(i)}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-2.5 transition"
+                    className={[
+                      "flex h-full min-h-0 cursor-pointer flex-col overflow-hidden rounded-2xl border p-3 transition",
+                      isActive
+                        ? "border-cyan-500/60 bg-cyan-500/5"
+                        : "border-slate-800 bg-slate-900/60",
+                    ].join(" ")}
                   >
+                    <div className="flex shrink-0 items-center justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <PlayerAvatar
+                          name={player.name}
+                          id={player.id}
+                          avatar={player.avatar}
+                          sizeClass="h-7 w-7"
+                          textClass="text-[10px]"
+                          className={isActive ? "ring-2 ring-cyan-400/70" : ""}
+                        />
+                        <span
+                          className={[
+                            "truncate text-sm font-semibold",
+                            isActive ? "text-cyan-300" : "text-slate-400",
+                          ].join(" ")}
+                        >
+                          {player.name}
+                        </span>
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {matchFormat.doubleIn && player.hasOpenedScoring && (
+                          <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] text-cyan-400">
+                            DI ✓
+                          </span>
+                        )}
+                        {legsSets && <span className="text-xs text-slate-500">{legsSets}</span>}
+                      </div>
+                    </div>
+
+                    <div className="flex min-h-0 flex-1 flex-col items-center justify-center">
+                      <div
+                        className={[
+                          "text-5xl font-black leading-none sm:text-6xl",
+                          isActive ? "text-white" : "text-slate-300",
+                        ].join(" ")}
+                      >
+                        {player.score}
+                      </div>
+                      {lastEntry?.bust && (
+                        <span className="mt-2 rounded-lg bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-400">
+                          {t("counter.game.bust")}
+                        </span>
+                      )}
+                    </div>
+
+                    {recentHistory.length > 0 && (
+                      <div className="flex shrink-0 justify-center gap-3 border-t border-slate-800/80 pt-2">
+                        {recentHistory.map((entry, j) => (
+                          <span
+                            key={j}
+                            className={
+                              entry.bust ? "text-sm text-amber-400" : "text-sm text-slate-400"
+                            }
+                          >
+                            {entry.bust ? t("counter.game.bust") : entry.value}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="mt-2 flex shrink-0 flex-wrap justify-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500">
+                      {stats}
+                    </div>
+
+                    {isActive && notOpened && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-2 flex shrink-0 items-center justify-between gap-2 rounded-lg bg-slate-800 px-2 py-1.5"
+                      >
+                        <span className="text-[11px] text-slate-400">
+                          {t("counter.game.doubleInRequired")}
+                        </span>
+                        <button
+                          onClick={() => setDoubleInHit((v) => !v)}
+                          className={[
+                            "shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium transition",
+                            doubleInHit
+                              ? "bg-cyan-500/20 text-cyan-300"
+                              : "bg-slate-700 text-slate-400 hover:bg-slate-600",
+                          ].join(" ")}
+                        >
+                          {t("counter.game.doubledIn")}
+                          {doubleInHit ? " ✓" : ""}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              // Waiting players collapse to a single row so the active card stands out
+              if (!isActive) {
+                return (
+                  <div
+                    key={player.id}
+                    ref={(el) => {
+                      playerCardRefs.current[i] = el;
+                    }}
+                    onClick={() => setHistoryPopupPlayer(i)}
+                    className="flex cursor-pointer items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-2.5 transition"
+                  >
+                    <PlayerAvatar
+                      name={player.name}
+                      id={player.id}
+                      avatar={player.avatar}
+                      sizeClass="h-9 w-9"
+                      className="opacity-70"
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-medium text-slate-400">
@@ -845,12 +1247,9 @@ export default function DartCounterPage() {
                 );
               }
 
-              const recentHistory = player.history.slice(-3);
-              const notOpened = matchFormat.doubleIn && !player.hasOpenedScoring;
-
               return (
                 <div
-                  key={player.name}
+                  key={player.id}
                   ref={(el) => {
                     playerCardRefs.current[i] = el;
                   }}
@@ -858,9 +1257,18 @@ export default function DartCounterPage() {
                   className="cursor-pointer rounded-2xl border border-cyan-500/60 bg-cyan-500/5 p-4 transition"
                 >
                   <div className="flex items-start justify-between">
-                    <div className="flex-1">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-cyan-300">{player.name}</span>
+                        <PlayerAvatar
+                          name={player.name}
+                          id={player.id}
+                          avatar={player.avatar}
+                          sizeClass="h-8 w-8"
+                          className="ring-2 ring-cyan-400/70"
+                        />
+                        <span className="truncate text-sm font-semibold text-cyan-300">
+                          {player.name}
+                        </span>
                         {legsSets && <span className="text-xs text-slate-500">{legsSets}</span>}
                         {matchFormat.doubleIn && player.hasOpenedScoring && (
                           <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-xs text-cyan-400">
@@ -919,7 +1327,7 @@ export default function DartCounterPage() {
       {/* Fixed-bottom numpad */}
       {!anyModalOpen && (
         <div
-          ref={numpadRef}
+          ref={attachNumpad}
           className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-700 bg-slate-900"
         >
           <div className="mx-auto max-w-xl px-3 py-3">
@@ -1065,11 +1473,12 @@ export default function DartCounterPage() {
             <div className="mt-5 grid gap-3">
               {game.players.map((p, i) => (
                 <button
-                  key={p.name}
+                  key={p.id}
                   onClick={() => handleBullWinner(i)}
-                  className="rounded-xl border border-slate-600 bg-slate-800 px-4 py-3 text-left font-medium text-white transition hover:border-cyan-500/60 hover:bg-cyan-500/10 hover:text-cyan-300"
+                  className="flex items-center gap-3 rounded-xl border border-slate-600 bg-slate-800 px-4 py-3 text-left font-medium text-white transition hover:border-cyan-500/60 hover:bg-cyan-500/10 hover:text-cyan-300"
                 >
-                  {p.name}
+                  <PlayerAvatar name={p.name} id={p.id} avatar={p.avatar} />
+                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
                 </button>
               ))}
             </div>
@@ -1132,13 +1541,13 @@ export default function DartCounterPage() {
       )}
 
       {/* Leg/Set winner overlay */}
-      {game.legWinner && (
+      {game.legWinnerId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4">
           <div className="w-full max-w-md rounded-2xl border border-cyan-500/40 bg-slate-900 p-8 text-center shadow-2xl">
             <div className="text-4xl font-black text-cyan-300">
               {game.legWinnerWonSet
-                ? t("counter.game.setWin", { name: game.legWinner })
-                : t("counter.game.legWin", { name: game.legWinner })}
+                ? t("counter.game.setWin", { name: playerName(game, game.legWinnerId) })
+                : t("counter.game.legWin", { name: playerName(game, game.legWinnerId) })}
             </div>
             {canUndo && (
               <button
@@ -1165,8 +1574,14 @@ export default function DartCounterPage() {
           <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
             <h2 className="text-xl font-bold">{t("counter.game.finishDartTitle")}</h2>
             <p className="mt-1 text-sm text-slate-400">{t("counter.game.finishDartDescription")}</p>
-            <div className="mt-5 grid grid-cols-3 gap-3">
-              {([1, 2, 3] as const).map((n) => (
+            {/* 110 cannot be a one-darter, so only the darts it could have been. */}
+            <div
+              className={[
+                "mt-5 grid gap-3",
+                finishDartOptions.length === 2 ? "grid-cols-2" : "grid-cols-3",
+              ].join(" ")}
+            >
+              {finishDartOptions.map((n) => (
                 <button
                   key={n}
                   onClick={() => confirmDoubleOut(n)}

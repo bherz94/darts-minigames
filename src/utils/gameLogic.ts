@@ -1,4 +1,5 @@
 import { randomUniqueCheckoutNumbers } from "./checkouts";
+import { PlayerRef } from "./profiles";
 
 export const WIN_LINES: [number, number, number][] = [
   [0, 1, 2],
@@ -37,8 +38,9 @@ export interface Setup {
   player1Max: string;
   player2Min: string;
   player2Max: string;
-  player1: string;
-  player2: string;
+  /** Chosen profiles; null until a slot is filled. */
+  player1: PlayerRef | null;
+  player2: PlayerRef | null;
 }
 
 interface BaseGame {
@@ -48,7 +50,7 @@ interface BaseGame {
   matchWins: { X: number; O: number };
   matchWinner: PlayerSymbol | null;
   matchFinished: boolean;
-  players: { X: string; O: string };
+  players: { X: PlayerRef; O: PlayerRef };
   roundNumber: number;
 }
 
@@ -147,9 +149,7 @@ export function validateBestOf(
 
 export function validateSetup(setup: Setup, t: TFunction): ValidationResult {
   const validPlayers =
-    setup.player1.trim().length > 0 &&
-    setup.player2.trim().length > 0 &&
-    setup.player1.trim() !== setup.player2.trim();
+    setup.player1 !== null && setup.player2 !== null && setup.player1.id !== setup.player2.id;
 
   const bestOfValidation = validateBestOf(setup.bestOf, t);
 
@@ -215,8 +215,8 @@ export function buildStoredSetup(setup: Setup): Setup {
     player1Max: setup.player1Max ?? "",
     player2Min: setup.player2Min ?? "",
     player2Max: setup.player2Max ?? "",
-    player1: setup.player1 ?? "",
-    player2: setup.player2 ?? "",
+    player1: setup.player1 ?? null,
+    player2: setup.player2 ?? null,
   };
 }
 
@@ -233,9 +233,10 @@ export function createBoard(min: string | number, max: string | number, symbol: 
   };
 }
 
+/** Both slots are guaranteed filled by `validateSetup` before a game is built. */
 export function buildNewGame(setup: Setup): Game {
-  const player1 = setup.player1.trim();
-  const player2 = setup.player2.trim();
+  const player1 = setup.player1 as PlayerRef;
+  const player2 = setup.player2 as PlayerRef;
   const bestOf = Number(setup.bestOf);
 
   if (!setup.separateBoards) {
@@ -404,17 +405,33 @@ function sanitizeBoard(rawBoard: unknown, fallbackOwner: PlayerSymbol): Board | 
   };
 }
 
+/**
+ * Player slots used to be plain name strings; those games keep playing with the
+ * name standing in as the id, so a saved match survives the profiles upgrade.
+ */
+function hydratePlayerRef(raw: unknown): PlayerRef | null {
+  if (typeof raw === "string") {
+    const name = raw.trim();
+    return name ? { id: name, name } : null;
+  }
+  if (!isPlainObject(raw)) return null;
+  const name = String(raw.name ?? "").trim();
+  if (!name) return null;
+  const id = typeof raw.id === "string" && raw.id ? raw.id : name;
+  return { id, name, avatar: typeof raw.avatar === "string" ? raw.avatar : undefined };
+}
+
 export function hydrateLoadedGame(savedGame: unknown): Game | null {
   if (!isPlainObject(savedGame)) return null;
 
   const mode = savedGame.mode;
   if (mode !== "shared" && mode !== "separate") return null;
 
-  const playersRaw = savedGame.players;
-  const playerX = isPlainObject(playersRaw) ? String(playersRaw.X ?? "").trim() : "";
-  const playerO = isPlainObject(playersRaw) ? String(playersRaw.O ?? "").trim() : "";
+  const playersRaw = isPlainObject(savedGame.players) ? savedGame.players : null;
+  const playerX = hydratePlayerRef(playersRaw?.X);
+  const playerO = hydratePlayerRef(playersRaw?.O);
 
-  if (!playerX || !playerO || playerX === playerO) return null;
+  if (!playerX || !playerO || playerX.id === playerO.id) return null;
 
   const bestOf = Number(savedGame.bestOf ?? 3);
   const validBestOf =
@@ -437,8 +454,8 @@ export function hydrateLoadedGame(savedGame: unknown): Game | null {
     player1Max: sv?.player1Max != null ? String(sv.player1Max) : (boardXRaw != null ? String(boardXRaw.max ?? "") : ""),
     player2Min: sv?.player2Min != null ? String(sv.player2Min) : (boardORaw != null ? String(boardORaw.min ?? "") : ""),
     player2Max: sv?.player2Max != null ? String(sv.player2Max) : (boardORaw != null ? String(boardORaw.max ?? "") : ""),
-    player1: sv?.player1 != null ? String(sv.player1) : playerX,
-    player2: sv?.player2 != null ? String(sv.player2) : playerO,
+    player1: hydratePlayerRef(sv?.player1) ?? playerX,
+    player2: hydratePlayerRef(sv?.player2) ?? playerO,
   });
 
   const winsNeeded = getWinsNeeded(bestOf);
@@ -568,9 +585,8 @@ export function getSeparateRoundState(game: Game | null): SeparateRoundState | n
   return { finished: false, type: null, winnerSymbol: null };
 }
 
-export function getPlayerBoardHeading(playerName: string, t: TFunction): string {
-  const name = playerName.trim();
-  return name
-    ? t("setup.playerBoardNamed", { name })
+export function getPlayerBoardHeading(player: PlayerRef | null, t: TFunction): string {
+  return player
+    ? t("setup.playerBoardNamed", { name: player.name })
     : t("setup.playerBoardFallback");
 }

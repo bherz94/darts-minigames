@@ -25,7 +25,12 @@ There are no test commands — this project has no test suite.
 src/
   vite-env.d.ts       # /// <reference types="vite/client" /> — required for CSS imports
   utils/
-    checkouts.ts      # dart scoring utilities — THREE_DART_CHECKOUTS, randomUniqueCheckoutNumbers
+    caller.ts         # darts caller audio playback — plays static MP3s from public/audio/caller, serialised queue, mute/unlock
+    callerCues.ts     # pure mapping from a visit outcome to caller clip names (clipsForThrow)
+    checkouts.ts      # dart scoring utilities — THREE_DART_CHECKOUTS, THREE_DART_SCORES, minDartsToFinish, randomUniqueCheckoutNumbers
+    dartCounterTypes.ts # dart counter types + stat maths (computePlayerStats, computeAggregateStats, getPlayerLegs)
+    matchHistory.ts   # persistent archive of finished matches — load/save/filter, per-player aggregates
+    profiles.ts       # player profiles CRUD + avatar image processing + change broadcast
     gameLogic.ts      # tic-tac-toe game state (pure functions, no React) — all types, WIN_LINES, STORAGE_KEY, LANGUAGE_STORAGE_KEY, all game state functions
     i18n.ts           # getValueByPath, interpolate
   hooks/
@@ -41,9 +46,15 @@ src/
     RoundOutcome.tsx    # round result banner + action buttons
     BoardTabs.tsx       # player tab switcher for separate-boards mode
     HomePage.tsx        # landing page with game picker cards
+    StatsTable.tsx      # shared stats table (columns × PlayerStats) — post-match screen and archive; colgroup widths + centred values keep each player over their numbers
+    PlayerAvatar.tsx    # circular avatar: profile photo, else initials on an id-derived colour
+    PlayerSelect.tsx    # avatar + name dropdown (button + popover; a native select cannot show images)
+    ProfileModal.tsx    # profile picker (slot assignment) and manager (create/edit/delete)
+    DartCounterStats.tsx # post-match stats screen with per-leg tabs
   pages/
     TicTacToePage.tsx   # full tic-tac-toe game page (all game state + handlers)
     DartCounterPage.tsx # dart counter page (301/501, 2-6 players)
+    DartHistoryPage.tsx # archive of finished matches — per-player aggregates + per-match tables
   App.tsx               # root: TranslationProvider, Layout, page routing via currentPage state
   locales/
     en.json
@@ -74,6 +85,67 @@ Match tracking uses a configurable "Best Of N" system across multiple rounds.
 - `STORAGE_KEY` / `LANGUAGE_STORAGE_KEY`: localStorage keys — in `utils/gameLogic.ts`
 - Game state is persisted to and hydrated from localStorage on load (in `TicTacToePage`)
 - Score generation uses valid 3-dart finishes (2–170, excluding non-checkout scores) — in `utils/checkouts.ts`
+
+### Dart counter layout
+
+Three or more players get the stacked cards: the player on throw keeps a full card, everyone else collapses to a one-line row, and the active card is scrolled into the band between the fixed header and the fixed numpad. Exactly two players get a different layout — both cards full size, side by side, filling the space above the numpad. That layout sizes itself off a measured `numpadHeight` (a callback ref on the numpad plus a resize listener) rather than a hard-coded padding class, and the page does not scroll in that mode.
+
+### Finishing darts
+
+After a double-out checkout the counter asks which dart landed the double, and that answer sets the leg's dart count. `minDartsToFinish(score, doubleOut)` in `utils/checkouts.ts` bounds the question: a dart can score nothing, so anything reachable in *k* darts is reachable in *k*+1 too, which makes the minimum the only bound worth storing. 40 is a one-darter (D20), 110 needs two (T20 + bull), 120 and up need all three. Options below the minimum are not offered, and a finish with only one possible answer (minimum 3) skips the modal and commits `finishingDart: 3` straight away. A score that cannot be finished at all (a bogey number typed by hand) returns `null` and falls back to offering all three rather than dead-ending.
+
+### Player profiles
+
+**Both games** are profile-only — neither setup screen has free-text name entry; every seat picks a saved profile. Profiles live in localStorage under `darts-player-profiles` and carry a hidden `id` (`crypto.randomUUID`), a name and an optional avatar — so two players called Peter stay separate everywhere, and one player who renames stays merged.
+
+`PlayerRef` (`{ id, name, avatar? }` in `utils/profiles.ts`) is the shared shape: it's what a setup slot holds, what `CounterPlayer` extends, and what tic-tac-toe's `Setup.player1`/`player2` and `Game.players.X`/`.O` hold.
+
+**Identity is the id, never the name.** `CounterGame` holds `winnerId`/`legWinnerId`, `CounterPlayer` holds `id`, and `StoredMatchPlayer` holds `playerId`; display names are looked up from those (`playerName()` in `dartCounterTypes.ts`). Anything keyed on a name would collide between two same-named players.
+
+A name/avatar stored on a game or archived match is only a **cache** of the profile. `upsertProfile`/`removeProfile` broadcast a `darts-profiles-changed` event; both pages re-sync their slots and live players (`syncAllToProfiles` / `syncToProfile`), and the archive re-resolves through `resolveIdentity` — so renaming a profile relabels a match in progress and the whole history. A deleted profile leaves the last-known name/avatar in place rather than blanking past matches.
+
+Both games' saved states migrate: a player slot persisted as a bare name string (or an object with no `id`) is rehydrated with the name standing in as the id, so an in-progress match from before profiles keeps playing.
+
+Tic-tac-toe stores no per-player statistics — profiles there only supply identity and avatars (setup slots, `MatchScoreboard`, `BoardTabs`, `ClaimModal`). The match archive is dart-counter only.
+
+Avatars are user photos, so `processAvatarFile` centre-crops to a square, downscales to 128×128 and JPEG-compresses before the data URL ever reaches localStorage. The picker offers both `capture="environment"` (camera on mobile) and a plain file input (gallery).
+
+### Match archive
+
+Every finished match is written to localStorage under `darts-counter-match-history` (newest first, capped at 200) from `commitThrow` the moment `winnerId` is set — the stats screen has no undo, so that is the last point where the full leg history is in hand. A `StoredMatch` keeps each player's `LegHistory[]` rather than derived numbers, so every stat can be recomputed later.
+
+`computeAggregateStats(ScoredLeg[])` in `dartCounterTypes.ts` is the general form: it pairs each leg with the starting score it was played at, so 301 and 501 legs can be totalled together. `computePlayerStats(legs, startingScore)` is the single-match wrapper.
+
+`#/dartcounter/history` renders the archive: a range filter (all / last 10 games / last week / month / year) above three tabs.
+
+- **Players** — per-player aggregates (keyed on `playerId`), one player at a time. A `PlayerSelect` dropdown picks the player and `StatsTable` gets a single column; ten profiles side by side was unreadable. The selection falls back to the top of the ranking whenever the picked player has no match in the current range.
+- **Records** — leaderboards from `computeRecords(matches)` in `matchHistory.ts`: fewest darts in a leg, best leg/set/match average, highest score in a visit, highest checkout. Each player contributes only their **personal best** per record, so one hot night cannot fill every place. `fewestDarts` ranks ascending (`lowerIsBetter`), the rest descending; ties keep the more recent occurrence because matches arrive newest-first. Averages are per visit, the same convention as every other average in the app (`legAverage` / `legScored` in `dartCounterTypes.ts`). Darts and checkout records only come from won legs — an unfinished leg has no dart count or finish. Cards show five places and expand.
+- **Matches** — each match with its own expandable stats table.
+
+Players and Matches render through `StatsTable`, which shows each column's avatar above the name.
+
+`StatsTable` sets explicit `<colgroup>` percentages — `66 / n` per player — and leaves the label column the remainder. Without them the label column swallows every spare pixel and the players huddle against the right edge. Values are centred with `tabular-nums` so each number sits under its own avatar rather than against the far edge; `min-w-max` still lets a crowded field scroll instead of squashing.
+
+`hideHeader` drops the avatar/name row entirely, which the Players tab uses: the dropdown above already names the player, so a lone heading only repeats it. With no heading to sit under, that mode right-aligns its values against a 30% column — a plain label/value list.
+
+Chip rows that scroll horizontally (`overflow-x-auto`) need `-mx-1 px-1 py-1` rather than a bare `pb-1`: the active chip's `ring-1` sits outside its box and an `overflow-x-auto` box clips on both axes, so without that padding the ring is shaved off at the top, bottom and ends.
+
+### Caller audio
+
+The dart counter announces each visit with a pre-generated English voice pack in `public/audio/caller/` (~190 MP3s: `000.mp3`–`180.mp3` plus named specials like `bust`, `game-shot`, `nine-darter`).
+
+`callerCues.ts` decides what plays; not every clip in the pack is used. A leg win inside an unfinished match gets the plain `game-shot`, a set win `game-shot-set`, and the shot that ends the match `game-shot-match` — including when the format is best-of-legs with a single set, where the deciding leg is the match. `game-shot-leg`, `great-darts`, `checkout`, `double-trouble`, `unlucky`, `next-player` and `your-throw` are deliberately unused.
+
+The winning visit plays the game shot **alone** — no score clip in front of it, since a caller does not read out the score of the dart that ended the leg. A nine-darter keeps its `nine-darter` clip ahead of the game shot.
+
+- `utils/caller.ts` owns playback: one `HTMLAudioElement` per clip, a serialised queue so calls never overlap, and a `manifest.json` gate. The gate matters — impossible scores (e.g. `163`) have no file, and the dev/SPA server answers those with fallback HTML rather than a 404, so playing unguarded would feed HTML to a decoder.
+- `caller.require(n)` announces what the player on throw needs: `you-require` + the number. Numbers 1–9 use the dedicated `require-1`…`require-9` takes, which are phrased for mid-sentence; the `001`–`009` score clips are the emphatic "seven!" reading and sound wrong there.
+- `isFinishRange` in `callerCues.ts` decides when that fires. Double-out uses `THREE_DART_CHECKOUTS`; straight-out uses the wider `THREE_DART_SCORES` (both in `utils/checkouts.ts`), which also adds 1, 159, 162, 165 and 168. Both sets exclude 163/166/169 — unreachable with three darts and the only numbers ≤170 with no clip — so the predicate doubles as the guard against a dangling "you require".
+- Autoplay is blocked until a user gesture, so `caller.unlock()` runs from every entry point into a live game (start / resume / play again).
+- Mute state is persisted separately from game state under `darts-counter-caller-muted`.
+- `vite.config.js` deliberately keeps MP3s out of the PWA precache (they would be a ~3 MB first-load cost) and caches them on use via `runtimeCaching` instead.
+
+The voice lines are English only; they are not part of the i18n system.
 
 ### Localization
 

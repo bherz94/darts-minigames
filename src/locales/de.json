@@ -29,13 +29,16 @@
         "title": "Darts-Zähler",
         "setup": {
             "startingScore": "Startwert",
+            "players": "Spieler",
             "addPlayer": "Spieler hinzufügen",
-            "playerPlaceholder": "Spieler {n}",
+            "removePlayer": "Spieler entfernen",
+            "pickProfile": "Spieler {n} wählen",
             "startGame": "Spiel starten",
             "bestOfLegs": "Best of Legs",
             "bestOfSets": "Best of Sets",
             "doubleIn": "Double In",
-            "doubleOut": "Double Out"
+            "doubleOut": "Double Out",
+            "caller": "Ansager"
         },
         "game": {
             "enterScore": "Punkte eingeben",
@@ -87,8 +90,8 @@
             "description": "Der Spieler, der am nächsten am Bull liegt, wirft zuerst."
         },
         "validation": {
-            "duplicateNames": "Alle Spielernamen müssen eindeutig sein",
-            "emptyName": "Alle Spieler brauchen einen Namen",
+            "emptySlot": "Wähle für jeden Platz einen Spieler",
+            "duplicateProfiles": "Jeder Spieler kann nur einen Platz belegen",
             "invalidLegs": "Best of Legs muss mindestens 1 sein",
             "invalidSets": "Best of Sets muss mindestens 1 sein"
         },
@@ -122,13 +125,70 @@
         "history": {
             "title": "Verlauf von {name}",
             "empty": "Noch keine Würfe"
+        },
+        "archive": {
+            "open": "Match-Verlauf",
+            "title": "Match-Verlauf",
+            "matchCount": "{n} Match(es)",
+            "empty": "Noch keine beendeten Matches. Spiel ein Match, dann erscheint es hier.",
+            "emptyRange": "Keine Matches in diesem Zeitraum",
+            "backToCounter": "Zurück zum Zähler",
+            "matches": "Matches",
+            "boSets": "Bo{n} Sätze",
+            "boLegs": "Bo{n} Legs",
+            "deleteMatch": "Dieses Match löschen",
+            "clearAll": "Verlauf löschen",
+            "clearTitle": "Match-Verlauf löschen?",
+            "clearDescription": "Damit werden alle gespeicherten Matches und Spielerstatistiken endgültig gelöscht.",
+            "clearConfirm": "Ja, alles löschen",
+            "noRecord": "Noch nichts",
+            "showAll": "{n} weitere anzeigen",
+            "showLess": "Weniger anzeigen",
+            "tab": {
+                "players": "Spieler",
+                "records": "Rekorde",
+                "matches": "Matches"
+            },
+            "record": {
+                "fewestDarts": "Wenigste Darts in einem Leg",
+                "bestLegAvg": "Bester Leg-Average",
+                "bestSetAvg": "Bester Satz-Average",
+                "bestMatchAvg": "Bester Match-Average",
+                "highscore": "Höchster Score (Aufnahme)",
+                "highestCheckout": "Höchstes Finish"
+            },
+            "range": {
+                "all": "Gesamt",
+                "last10": "Letzte 10 Spiele",
+                "week": "Letzte Woche",
+                "month": "Letzter Monat",
+                "year": "Letztes Jahr"
+            }
         }
+    },
+    "profiles": {
+        "choose": "Spieler wählen",
+        "manage": "Spieler verwalten",
+        "new": "Neuer Spieler",
+        "edit": "Spieler bearbeiten",
+        "delete": "Löschen",
+        "deleteConfirm": "Profil von {name} löschen?",
+        "deleteHint": "Vergangene Matches bleiben im Verlauf erhalten.",
+        "save": "Speichern",
+        "close": "Schließen",
+        "name": "Name",
+        "namePlaceholder": "z. B. Peter",
+        "empty": "Noch keine Spieler — leg den ersten an.",
+        "inGame": "Im Spiel",
+        "takePhoto": "Kamera",
+        "choosePhoto": "Galerie",
+        "removePhoto": "Foto entfernen"
     },
     "validation": {
         "minRange": "Min muss >= 2 und <= 167 sein",
         "maxRange": "Max muss > {min} und <= 170 sein",
         "bestOf": "Best of muss 0 oder eine ungerade Zahl >= 1 sein",
-        "players": "Beide Namen sind erforderlich und müssen unterschiedlich sein"
+        "players": "Wähle für beide Plätze einen gespeicherten Spieler (sie müssen unterschiedlich sein)"
     },
     "match": {
         "infiniteMatch": "Unendliches Match",
@@ -153,8 +213,6 @@
         "subtitle": "Gib den Checkout-Bereich und beide Spielernamen ein.",
         "player1": "Spieler 1 (X)",
         "player2": "Spieler 2 (O)",
-        "player1Placeholder": "Spieler 1",
-        "player2Placeholder": "Spieler 2",
         "separateBoards": "Getrennte Boards",
         "bestOf": "Best of",
         "bestOfPlaceholder": "z. B. 5 oder 0 für unendlich",

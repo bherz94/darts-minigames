@@ -24,7 +24,10 @@ export interface LegHistory {
 }
 
 export interface CounterPlayer {
+  /** Profile id. Names may repeat (two Peters), ids never do. */
+  id: string;
   name: string;
+  avatar?: string;
   score: number;
   history: HistoryEntry[];
   legsWon: number;
@@ -41,11 +44,15 @@ export interface CounterGame {
   legStartPlayerIndex: number | null; // null = bull not yet decided
   currentSet: number;
   currentLeg: number;
-  legWinner: string | null;
+  legWinnerId: string | null;
   legWinnerWonSet: boolean;
-  winner: string | null;
+  winnerId: string | null;
   inProgress: boolean;
   lastSnapshot: CounterGame | null;
+}
+
+export function playerName(game: CounterGame, id: string | null): string {
+  return game.players.find((p) => p.id === id)?.name ?? "";
 }
 
 export interface PlayerStats {
@@ -75,7 +82,7 @@ export function getPlayerLegs(player: CounterPlayer, game: CounterGame): LegHist
       history: player.history,
       setNum: game.currentSet,
       legNum: game.currentLeg,
-      won: player.name === game.winner,
+      won: player.id === game.winnerId,
     },
   ];
 }
@@ -89,13 +96,35 @@ function visitAvg(entries: HistoryEntry[]): number {
   return entries.reduce((sum, e) => sum + (e.bust ? 0 : e.value), 0) / entries.length;
 }
 
-function oneLegAvg(leg: LegHistory, startingScore: number): number {
-  if (leg.history.length === 0) return 0;
+/** Points scored in a leg — the starting score minus whatever was left standing. */
+export function legScored(leg: LegHistory, startingScore: number): number {
   const last = leg.history[leg.history.length - 1];
-  return (startingScore - last.remainingAfter) / leg.history.length;
+  return last ? startingScore - last.remainingAfter : 0;
+}
+
+/** Per-visit average of a leg, the same convention as every other average here. */
+export function legAverage(leg: LegHistory, startingScore: number): number {
+  if (leg.history.length === 0) return 0;
+  return legScored(leg, startingScore) / leg.history.length;
+}
+
+/** A leg paired with the starting score it was played at (301 vs 501). */
+export interface ScoredLeg {
+  leg: LegHistory;
+  startingScore: number;
 }
 
 export function computePlayerStats(legs: LegHistory[], startingScore: number): PlayerStats {
+  return computeAggregateStats(legs.map((leg) => ({ leg, startingScore })));
+}
+
+/**
+ * The same stat set as a single match, but over legs that may come from
+ * different matches — so every score total is derived from that leg's own
+ * starting score rather than one shared value.
+ */
+export function computeAggregateStats(scoredLegs: ScoredLeg[]): PlayerStats {
+  const legs = scoredLegs.map((s) => s.leg);
   const allEntries = legs.flatMap((l) => l.history);
 
   const legsPlayed = legs.length;
@@ -106,10 +135,10 @@ export function computePlayerStats(legs: LegHistory[], startingScore: number): P
     return sum + (last ? last.dartsThrown : 0);
   }, 0);
 
-  const totalScored = legs.reduce((sum, leg) => {
-    const last = leg.history[leg.history.length - 1];
-    return sum + (last ? startingScore - last.remainingAfter : 0);
-  }, 0);
+  const totalScored = scoredLegs.reduce(
+    (sum, { leg, startingScore }) => sum + legScored(leg, startingScore),
+    0,
+  );
   const avgOverall = allEntries.length > 0 ? totalScored / allEntries.length : 0;
 
   const avgFirst9 = visitAvg(legs.flatMap((l) => l.history.slice(0, 3)));
@@ -130,9 +159,12 @@ export function computePlayerStats(legs: LegHistory[], startingScore: number): P
   const doublesAttempted = allEntries.filter((e) => e.doubleAttempted).length;
   const doublesHit = allEntries.filter((e) => e.doubleHit).length;
 
-  const wonLegStats = wonLegs
-    .filter((l) => l.history.length > 0)
-    .map((l) => ({ darts: l.history[l.history.length - 1].dartsThrown, avg: oneLegAvg(l, startingScore) }));
+  const wonLegStats = scoredLegs
+    .filter((s) => s.leg.won && s.leg.history.length > 0)
+    .map(({ leg, startingScore }) => ({
+      darts: leg.history[leg.history.length - 1].dartsThrown,
+      avg: legAverage(leg, startingScore),
+    }));
 
   let bestLegDarts: number | null = null;
   let bestLegAvg: number | null = null;

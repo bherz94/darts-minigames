@@ -29,13 +29,16 @@
         "title": "Dart Counter",
         "setup": {
             "startingScore": "Starting score",
+            "players": "Players",
             "addPlayer": "Add player",
-            "playerPlaceholder": "Player {n}",
+            "removePlayer": "Remove player",
+            "pickProfile": "Choose player {n}",
             "startGame": "Start game",
             "bestOfLegs": "Best of Legs",
             "bestOfSets": "Best of Sets",
             "doubleIn": "Double In",
-            "doubleOut": "Double Out"
+            "doubleOut": "Double Out",
+            "caller": "Caller voice"
         },
         "game": {
             "enterScore": "Enter score",
@@ -87,8 +90,8 @@
             "description": "The player closest to the bull throws first."
         },
         "validation": {
-            "duplicateNames": "All player names must be unique",
-            "emptyName": "All players need a name",
+            "emptySlot": "Choose a player for every slot",
+            "duplicateProfiles": "Each player can only take one slot",
             "invalidLegs": "Best of Legs must be at least 1",
             "invalidSets": "Best of Sets must be at least 1"
         },
@@ -122,13 +125,70 @@
         "history": {
             "title": "{name}'s history",
             "empty": "No throws yet"
+        },
+        "archive": {
+            "open": "Match history",
+            "title": "Match History",
+            "matchCount": "{n} match(es)",
+            "empty": "No finished matches yet. Play a match and it will show up here.",
+            "emptyRange": "No matches in this period",
+            "backToCounter": "Back to the counter",
+            "matches": "Matches",
+            "boSets": "Bo{n} sets",
+            "boLegs": "Bo{n} legs",
+            "deleteMatch": "Delete this match",
+            "clearAll": "Clear history",
+            "clearTitle": "Clear match history?",
+            "clearDescription": "This permanently deletes every stored match and all player statistics.",
+            "clearConfirm": "Yes, delete everything",
+            "noRecord": "Nothing yet",
+            "showAll": "Show {n} more",
+            "showLess": "Show less",
+            "tab": {
+                "players": "Players",
+                "records": "Records",
+                "matches": "Matches"
+            },
+            "record": {
+                "fewestDarts": "Fewest darts in a leg",
+                "bestLegAvg": "Best leg average",
+                "bestSetAvg": "Best set average",
+                "bestMatchAvg": "Best match average",
+                "highscore": "Highest score (visit)",
+                "highestCheckout": "Highest checkout"
+            },
+            "range": {
+                "all": "All time",
+                "last10": "Last 10 games",
+                "week": "Last week",
+                "month": "Last month",
+                "year": "Last year"
+            }
         }
+    },
+    "profiles": {
+        "choose": "Choose a player",
+        "manage": "Manage players",
+        "new": "New player",
+        "edit": "Edit player",
+        "delete": "Delete",
+        "deleteConfirm": "Delete the profile of {name}?",
+        "deleteHint": "Their past matches stay in the history.",
+        "save": "Save",
+        "close": "Close",
+        "name": "Name",
+        "namePlaceholder": "e.g. Peter",
+        "empty": "No players yet — create the first one.",
+        "inGame": "In game",
+        "takePhoto": "Camera",
+        "choosePhoto": "Gallery",
+        "removePhoto": "Remove photo"
     },
     "validation": {
         "minRange": "Min must be >= 2 and <= 167",
         "maxRange": "Max must be > {min} and <= 170",
         "bestOf": "Best of must be 0 or an odd number >= 1",
-        "players": "Both names are required and must be different"
+        "players": "Choose a saved player for both slots (they must be different)"
     },
     "match": {
         "infiniteMatch": "Infinite Match",
@@ -153,8 +213,6 @@
         "subtitle": "Enter the checkout range and both player names.",
         "player1": "Player 1 (X)",
         "player2": "Player 2 (O)",
-        "player1Placeholder": "Player 1",
-        "player2Placeholder": "Player 2",
         "separateBoards": "Separate Boards",
         "bestOf": "Best of",
         "bestOfPlaceholder": "e.g. 5 or 0 for infinite",

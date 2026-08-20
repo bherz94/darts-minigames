@@ -24,7 +24,13 @@ import ClaimModal from "../components/ClaimModal";
 import ConfirmModal from "../components/ConfirmModal";
 import GameBoard from "../components/GameBoard";
 import MatchScoreboard from "../components/MatchScoreboard";
+import PlayerAvatar from "../components/PlayerAvatar";
+import ProfileModal from "../components/ProfileModal";
 import RoundOutcome from "../components/RoundOutcome";
+import { onProfilesChanged, syncToProfile } from "../utils/profiles";
+
+/** Which setup slot the profile picker is filling, or the manager. */
+type ProfileSlot = "player1" | "player2" | "manage";
 
 export default function TicTacToePage() {
   const { t } = useTranslation();
@@ -38,8 +44,8 @@ export default function TicTacToePage() {
     player1Max: "",
     player2Min: "",
     player2Max: "",
-    player1: "",
-    player2: "",
+    player1: null,
+    player2: null,
   });
 
   const [game, setGame] = useState<Game | null>(() => {
@@ -71,6 +77,29 @@ export default function TicTacToePage() {
   const [history, setHistory] = useState<Game[]>([]);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [changeSetupConfirmOpen, setChangeSetupConfirmOpen] = useState(false);
+  const [profileSlot, setProfileSlot] = useState<ProfileSlot | null>(null);
+
+  // Slots and the live match only cache the profile store — a rename has to
+  // reach both without a reload.
+  useEffect(
+    () =>
+      onProfilesChanged(() => {
+        setSetup((prev) => {
+          const player1 = prev.player1 && syncToProfile(prev.player1);
+          const player2 = prev.player2 && syncToProfile(prev.player2);
+          if (player1 === prev.player1 && player2 === prev.player2) return prev;
+          return { ...prev, player1, player2 };
+        });
+        setGame((prev) => {
+          if (!prev) return prev;
+          const X = syncToProfile(prev.players.X);
+          const O = syncToProfile(prev.players.O);
+          if (X === prev.players.X && O === prev.players.O) return prev;
+          return { ...prev, players: { X, O } };
+        });
+      }),
+    [],
+  );
 
   useEffect(() => {
     try {
@@ -105,7 +134,7 @@ export default function TicTacToePage() {
       : (separateRoundState?.winnerSymbol ?? null);
 
   const roundWinnerName =
-    roundWinnerSymbol && game ? game.players[roundWinnerSymbol] : "";
+    roundWinnerSymbol && game ? game.players[roundWinnerSymbol].name : "";
 
   const roundIsDraw =
     !!game &&
@@ -129,7 +158,7 @@ export default function TicTacToePage() {
         : (game as SeparateGame).boards[activeBoard].claims[selectedTileIndex]
       : null;
 
-  const matchWinnerName = game?.matchWinner ? game.players[game.matchWinner] : "";
+  const matchWinnerName = game?.matchWinner ? game.players[game.matchWinner].name : "";
 
   const canUndo = !!game && history.length > 0;
 
@@ -377,29 +406,65 @@ export default function TicTacToePage() {
           onSubmit={(e) => { e.preventDefault(); handleStartGame(); }}
           className="rounded-2xl border border-slate-700 bg-slate-900 p-6"
         >
+          <div className="mb-2 flex items-center justify-between">
+            <label className="text-sm text-slate-300">{t("counter.setup.players")}</label>
+            <button
+              type="button"
+              onClick={() => setProfileSlot("manage")}
+              className="text-xs text-cyan-400 transition hover:text-cyan-300"
+            >
+              {t("profiles.manage")}
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-sm text-slate-300">{t("setup.player1")}</label>
-              <input
-                type="text"
-                value={setup.player1}
-                onChange={(e) => setSetup((prev) => ({ ...prev, player1: e.target.value }))}
-                enterKeyHint="next"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 outline-none transition focus:border-cyan-400"
-                placeholder={t("setup.player1Placeholder")}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-sm text-slate-300">{t("setup.player2")}</label>
-              <input
-                type="text"
-                value={setup.player2}
-                onChange={(e) => setSetup((prev) => ({ ...prev, player2: e.target.value }))}
-                enterKeyHint="next"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 outline-none transition focus:border-cyan-400"
-                placeholder={t("setup.player2Placeholder")}
-              />
-            </div>
+            {(["player1", "player2"] as const).map((slot, i) => {
+              const player = setup[slot];
+              return (
+                <div key={slot}>
+                  <label
+                    className={[
+                      "mb-1 block text-sm",
+                      i === 0 ? "text-cyan-300" : "text-pink-300",
+                    ].join(" ")}
+                  >
+                    {t(`setup.${slot}`)}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setProfileSlot(slot)}
+                    className={[
+                      "flex w-full min-w-0 items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition",
+                      player
+                        ? "border-slate-700 bg-slate-950 hover:border-cyan-500/50"
+                        : "border-dashed border-slate-600 bg-transparent hover:border-slate-500",
+                    ].join(" ")}
+                  >
+                    {player ? (
+                      <>
+                        <PlayerAvatar
+                          name={player.name}
+                          id={player.id}
+                          avatar={player.avatar}
+                          sizeClass="h-9 w-9"
+                          textClass="text-sm"
+                        />
+                        <span className="min-w-0 flex-1 truncate font-medium">{player.name}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-dashed border-slate-600 text-slate-500">
+                          +
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-slate-500">
+                          {t("profiles.choose")}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
           <div className="mt-4">
@@ -560,6 +625,38 @@ export default function TicTacToePage() {
             {t("actions.startGame")}
           </button>
         </form>
+
+        {profileSlot !== null && (
+          <ProfileModal
+            onSelect={
+              profileSlot === "manage"
+                ? undefined
+                : (profile) => {
+                    setSetup((prev) => ({
+                      ...prev,
+                      [profileSlot]: {
+                        id: profile.id,
+                        name: profile.name,
+                        avatar: profile.avatar,
+                      },
+                    }));
+                    setProfileSlot(null);
+                  }
+            }
+            disabledIds={
+              profileSlot === "player1"
+                ? setup.player2
+                  ? [setup.player2.id]
+                  : []
+                : profileSlot === "player2"
+                  ? setup.player1
+                    ? [setup.player1.id]
+                    : []
+                  : []
+            }
+            onClose={() => setProfileSlot(null)}
+          />
+        )}
       </main>
     );
   }
@@ -625,8 +722,8 @@ export default function TicTacToePage() {
                 {t("board.sharedRangeInfo", {
                   min: (game as SharedGame).min,
                   max: (game as SharedGame).max,
-                  playerX: game.players.X,
-                  playerO: game.players.O,
+                  playerX: game.players.X.name,
+                  playerO: game.players.O.name,
                 })}
               </div>
             )}
@@ -634,10 +731,10 @@ export default function TicTacToePage() {
             {game.mode === "separate" && (
               <div className="text-sm text-slate-400">
                 {t("board.separateRangeInfo", {
-                  playerX: game.players.X,
+                  playerX: game.players.X.name,
                   minX: (game as SeparateGame).boards.X.min,
                   maxX: (game as SeparateGame).boards.X.max,
-                  playerO: game.players.O,
+                  playerO: game.players.O.name,
                   minO: (game as SeparateGame).boards.O.min,
                   maxO: (game as SeparateGame).boards.O.max,
                 })}
