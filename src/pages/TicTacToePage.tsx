@@ -8,10 +8,12 @@ import {
   getSeparateRoundState,
   hydrateLoadedGame,
   isMatchOngoing,
+  loadLastSetup,
   recomputeSeparateBoardState,
   recomputeSharedGameState,
   resetSeparateRound,
   resetSharedRound,
+  saveLastSetup,
   validateSetup,
   type Game,
   type PlayerSymbol,
@@ -35,18 +37,8 @@ type ProfileSlot = "player1" | "player2" | "manage";
 export default function TicTacToePage() {
   const { t } = useTranslation();
 
-  const [setup, setSetup] = useState<Setup>({
-    separateBoards: false,
-    bestOf: "3",
-    min: "",
-    max: "",
-    player1Min: "",
-    player1Max: "",
-    player2Min: "",
-    player2Max: "",
-    player1: null,
-    player2: null,
-  });
+  // The fields come back the way the last game was set up.
+  const [setup, setSetup] = useState<Setup>(loadLastSetup);
 
   const [game, setGame] = useState<Game | null>(() => {
     try {
@@ -209,6 +201,7 @@ export default function TicTacToePage() {
   function handleStartGame() {
     if (!validation.valid) return;
 
+    saveLastSetup(setup);
     const nextGame = buildNewGame(setup);
     setGame(nextGame);
     setSelectedTileIndex(null);

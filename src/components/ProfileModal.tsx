@@ -3,10 +3,13 @@ import { useTranslation } from "../hooks/useTranslation";
 import PlayerAvatar from "./PlayerAvatar";
 import {
   Profile,
+  deleteAvatarBlob,
+  loadAvatarBlob,
   loadProfiles,
   makeProfileId,
   processAvatarFile,
   removeProfile,
+  saveAvatarBlob,
   upsertProfile,
 } from "../utils/profiles";
 
@@ -25,7 +28,13 @@ interface ProfileModalProps {
 interface Draft {
   id: string | null;
   name: string;
+  /** Thumbnail shown in the form. */
   avatar?: string;
+  /**
+   * The full-size photo to write on save: a Blob for a freshly picked one,
+   * null to delete the stored one, undefined to leave it alone.
+   */
+  full?: Blob | null;
 }
 
 export default function ProfileModal({ onSelect, disabledIds = [], onClose }: ProfileModalProps) {
@@ -37,16 +46,36 @@ export default function ProfileModal({ onSelect, disabledIds = [], onClose }: Pr
   const [profiles, setProfiles] = useState<Profile[]>(loadProfiles);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Profile | null>(null);
+  /** The photo shown at full size. `revoke` marks a URL we created. */
+  const [preview, setPreview] = useState<{ url: string; revoke: boolean } | null>(null);
 
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = ""; // allow re-selecting the same file
     if (!file || !draft) return;
     try {
-      setDraft({ ...draft, avatar: await processAvatarFile(file) });
+      const { thumb, full } = await processAvatarFile(file);
+      setDraft({ ...draft, avatar: thumb, full });
     } catch {
       // Ignore an unreadable image and keep the current avatar.
     }
+  }
+
+  /** The big photo comes from IndexedDB, or from the pick that has not saved yet. */
+  async function openPreview() {
+    if (!draft) return;
+    const blob = draft.full ?? (draft.id ? await loadAvatarBlob(draft.id) : null);
+    if (blob) {
+      setPreview({ url: URL.createObjectURL(blob), revoke: true });
+    } else if (draft.avatar) {
+      // A profile from before the full-size store only has its thumbnail.
+      setPreview({ url: draft.avatar, revoke: false });
+    }
+  }
+
+  function closePreview() {
+    if (preview?.revoke) URL.revokeObjectURL(preview.url);
+    setPreview(null);
   }
 
   function saveDraft() {
@@ -61,6 +90,9 @@ export default function ProfileModal({ onSelect, disabledIds = [], onClose }: Pr
       createdAt: existing?.createdAt ?? Date.now(),
     };
     upsertProfile(profile);
+    // The photo is keyed on the id, which a new profile only gets here.
+    if (draft.full) void saveAvatarBlob(profile.id, draft.full);
+    else if (draft.full === null) void deleteAvatarBlob(profile.id);
     setProfiles(loadProfiles());
     setDraft(null);
     // A freshly created profile goes straight into the slot that asked for one.
@@ -107,13 +139,25 @@ export default function ProfileModal({ onSelect, disabledIds = [], onClose }: Pr
 
             <div className="flex flex-col gap-5 overflow-y-auto p-5">
               <div className="flex items-center gap-4">
-                <PlayerAvatar
-                  name={draft.name}
-                  id={draft.id ?? ""}
-                  avatar={draft.avatar}
-                  sizeClass="h-20 w-20"
-                  textClass="text-2xl"
-                />
+                {/* Tapping the photo opens it big enough to actually look at. */}
+                <button
+                  type="button"
+                  disabled={!draft.avatar}
+                  onClick={openPreview}
+                  aria-label={t("profiles.viewPhoto")}
+                  className={[
+                    "shrink-0 rounded-full",
+                    draft.avatar ? "cursor-zoom-in transition hover:opacity-80" : "cursor-default",
+                  ].join(" ")}
+                >
+                  <PlayerAvatar
+                    name={draft.name}
+                    id={draft.id ?? ""}
+                    avatar={draft.avatar}
+                    sizeClass="h-20 w-20"
+                    textClass="text-2xl"
+                  />
+                </button>
                 <div className="flex min-w-0 flex-col gap-2">
                   <div className="flex flex-wrap gap-2">
                     {/* `capture` opens the camera on mobile; desktop falls back to a file dialog. */}
@@ -136,7 +180,7 @@ export default function ProfileModal({ onSelect, disabledIds = [], onClose }: Pr
                   {draft.avatar && (
                     <button
                       type="button"
-                      onClick={() => setDraft({ ...draft, avatar: undefined })}
+                      onClick={() => setDraft({ ...draft, avatar: undefined, full: null })}
                       className="text-left text-xs text-slate-500 transition hover:text-rose-400"
                     >
                       {t("profiles.removePhoto")}
@@ -277,6 +321,31 @@ export default function ProfileModal({ onSelect, disabledIds = [], onClose }: Pr
           </div>
         )}
       </div>
+
+      {preview && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/90 p-6"
+          onClick={(e) => {
+            // Closing the photo must not close the profile modal underneath.
+            e.stopPropagation();
+            closePreview();
+          }}
+        >
+          {/* Sized off the viewport so a square photo always fits whole. */}
+          <img
+            src={preview.url}
+            alt=""
+            className="size-[min(85vw,70vh,24rem)] rounded-2xl object-cover shadow-2xl"
+          />
+          <button
+            type="button"
+            aria-label={t("profiles.close")}
+            className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-slate-800/80 text-slate-200 transition hover:bg-slate-700"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -132,6 +132,7 @@
             "matchCount": "{n} match(es)",
             "empty": "No finished matches yet. Play a match and it will show up here.",
             "emptyRange": "No matches in this period",
+            "loading": "Loading history…",
             "backToCounter": "Back to the counter",
             "matches": "Matches",
             "boSets": "Bo{n} sets",
@@ -182,7 +183,8 @@
         "inGame": "In game",
         "takePhoto": "Camera",
         "choosePhoto": "Gallery",
-        "removePhoto": "Remove photo"
+        "removePhoto": "Remove photo",
+        "viewPhoto": "View photo"
     },
     "validation": {
         "minRange": "Min must be >= 2 and <= 167",

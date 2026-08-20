@@ -25,12 +25,13 @@ There are no test commands — this project has no test suite.
 src/
   vite-env.d.ts       # /// <reference types="vite/client" /> — required for CSS imports
   utils/
+    idb.ts            # tiny promise wrapper over IndexedDB (avatars + match archive), never throws
     caller.ts         # darts caller audio playback — plays static MP3s from public/audio/caller, serialised queue, mute/unlock
     callerCues.ts     # pure mapping from a visit outcome to caller clip names (clipsForThrow)
     checkouts.ts      # dart scoring utilities — THREE_DART_CHECKOUTS, THREE_DART_SCORES, minDartsToFinish, randomUniqueCheckoutNumbers
     dartCounterTypes.ts # dart counter types + stat maths (computePlayerStats, computeAggregateStats, getPlayerLegs)
-    matchHistory.ts   # persistent archive of finished matches — load/save/filter, per-player aggregates
-    profiles.ts       # player profiles CRUD + avatar image processing + change broadcast
+    matchHistory.ts   # persistent archive of finished matches (IndexedDB) — async load/save/filter, per-player aggregates, records
+    profiles.ts       # player profiles CRUD + two-tier avatar processing (thumb + IndexedDB blob) + change broadcast
     gameLogic.ts      # tic-tac-toe game state (pure functions, no React) — all types, WIN_LINES, STORAGE_KEY, LANGUAGE_STORAGE_KEY, all game state functions
     i18n.ts           # getValueByPath, interpolate
   hooks/
@@ -50,7 +51,8 @@ src/
     PlayerAvatar.tsx    # circular avatar: profile photo, else initials on an id-derived colour
     PlayerSelect.tsx    # avatar + name dropdown (button + popover; a native select cannot show images)
     ProfileModal.tsx    # profile picker (slot assignment) and manager (create/edit/delete)
-    DartCounterStats.tsx # post-match stats screen with per-leg tabs
+    MatchStatsTabs.tsx  # match / set / leg tab strip over a StatsTable — shared by the post-match screen and the archive
+    DartCounterStats.tsx # post-match stats screen (header + MatchStatsTabs + actions)
   pages/
     TicTacToePage.tsx   # full tic-tac-toe game page (all game state + handlers)
     DartCounterPage.tsx # dart counter page (301/501, 2-6 players)
@@ -94,6 +96,17 @@ Three or more players get the stacked cards: the player on throw keeps a full ca
 
 After a double-out checkout the counter asks which dart landed the double, and that answer sets the leg's dart count. `minDartsToFinish(score, doubleOut)` in `utils/checkouts.ts` bounds the question: a dart can score nothing, so anything reachable in *k* darts is reachable in *k*+1 too, which makes the minimum the only bound worth storing. 40 is a one-darter (D20), 110 needs two (T20 + bull), 120 and up need all three. Options below the minimum are not offered, and a finish with only one possible answer (minimum 3) skips the modal and commits `finishingDart: 3` straight away. A score that cannot be finished at all (a bogey number typed by hand) returns `null` and falls back to offering all three rather than dead-ending.
 
+### Storage layout
+
+Two backends, split by what grows:
+
+- **localStorage** — small, synchronous, hydrated inside `useState` initializers: profiles (`darts-player-profiles`, thumbnails included), in-progress games (`darts-counter-gamestate`, tic-tac-toe's `STORAGE_KEY`), remembered setups, language, caller mute. All of it together stays in the low hundreds of KB.
+- **IndexedDB** (`darts-minigames` DB, via `utils/idb.ts`) — the two things that grow without bound: full-size avatar blobs (`avatars`, keyed by profile id) and the match archive (`matches`, keyed by match id).
+
+Why the split: localStorage is one synchronous 5 MB bucket per origin, and base64 adds 33% to every image byte. IndexedDB stores `Blob`s raw and its quota is disk-based. `idb.ts` never throws — every call resolves to null or `[]` — so a browser with IndexedDB disabled runs without an archive instead of breaking.
+
+Every localStorage write here is wrapped in `catch {}`, so **a quota failure is silent**. That is the reason images and history are not kept there.
+
 ### Player profiles
 
 **Both games** are profile-only — neither setup screen has free-text name entry; every seat picks a saved profile. Profiles live in localStorage under `darts-player-profiles` and carry a hidden `id` (`crypto.randomUUID`), a name and an optional avatar — so two players called Peter stay separate everywhere, and one player who renames stays merged.
@@ -108,11 +121,29 @@ Both games' saved states migrate: a player slot persisted as a bare name string 
 
 Tic-tac-toe stores no per-player statistics — profiles there only supply identity and avatars (setup slots, `MatchScoreboard`, `BoardTabs`, `ClaimModal`). The match archive is dart-counter only.
 
-Avatars are user photos, so `processAvatarFile` centre-crops to a square, downscales to 128×128 and JPEG-compresses before the data URL ever reaches localStorage. The picker offers both `capture="environment"` (camera on mobile) and a plain file input (gallery).
+**Avatars are two-tier.** `processAvatarFile` centre-crops to a square and returns both a 192px thumbnail data URL (JPEG 0.8, ~15 KB) and a 1024px `Blob` (JPEG 0.85). The thumbnail is `Profile.avatar` and is what every avatar in the app renders, so all that code stays synchronous; the blob goes to IndexedDB under the profile id via `saveAvatarBlob`, and only the lightbox ever loads it (`loadAvatarBlob`). 192px keeps the largest rendered avatar (`h-20`, 80 CSS px) sharp on a 2–3x screen. Neither tier upscales a source smaller than its target. The smoothing hints are set *after* sizing the canvas — a resize resets the context state, and the default sampler looks poor collapsing a 12MP photo.
+
+`removeProfile` deletes the blob too, and `ProfileModal`'s draft carries the pending `Blob` (`full`: a Blob to write, `null` to delete, `undefined` to leave alone) because a new profile has no id to key it on until save. Avatars saved before this existed have only their old 128px thumbnail — the lightbox falls back to it; re-picking the photo produces both tiers.
+
+The picker offers both `capture="environment"` (camera on mobile) and a plain file input (gallery). Tapping the photo in the create/edit form opens it in a lightbox sized `min(85vw, 70vh, 24rem)`, so a square photo always fits whole. That overlay lives *inside* the modal's backdrop and stops click propagation, so dismissing the photo does not also dismiss the profile modal; object URLs it created are revoked on close.
+
+In-progress game states still embed each player's thumbnail (they are copies of a `PlayerRef`), which is a few tens of KB and self-heals through `syncToProfile` on a profile change. Archived matches deliberately do not — see below.
+
+### Remembered setup
+
+Both setup screens come back the way the last game was started, so a rematch is one tap away: the dart counter under `darts-counter-last-setup` (seats, 301/501, best-of legs and sets, double in/out) and tic-tac-toe under `darts-tictactoe-last-setup` (`Setup` in full, including the board ranges). Written in each page's `handleStartGame`, and only there — that is what makes it "last setup *used*" rather than a draft.
+
+Only profile **ids** are stored; `profileSlot(id)` in `utils/profiles.ts` reads the current name and avatar back out of the profile store and returns null for a profile that has since been deleted, so a remembered setup can never re-seat a ghost. The dart counter remembers the seat *count* too (an empty seat still holds its place), never dropping below the two the screen shows.
+
+A match left in progress still wins over the remembered setup, and leaving a live game to change the setup (`goToSetup` / `performOpenNewSetup`) still loads that game's own values.
 
 ### Match archive
 
-Every finished match is written to localStorage under `darts-counter-match-history` (newest first, capped at 200) from `commitThrow` the moment `winnerId` is set — the stats screen has no undo, so that is the last point where the full leg history is in hand. A `StoredMatch` keeps each player's `LegHistory[]` rather than derived numbers, so every stat can be recomputed later.
+Every finished match is written to the IndexedDB `matches` store from `commitThrow` the moment `winnerId` is set — the stats screen has no undo, so that is the last point where the full leg history is in hand. A `StoredMatch` keeps each player's `LegHistory[]` rather than derived numbers, so every stat can be recomputed later. `saveMatch` trims to the newest `MAX_STORED_MATCHES` (2000) afterwards; the cap is about keeping the history page responsive, not about space.
+
+`StoredMatchPlayer` stores a `playerId` and a `name` but **no avatar**. It used to embed a copy of the avatar data URL per player per match, which multiplied one photo into thousands of copies and was the single biggest thing in storage. `resolveIdentity` reads the picture from the live profile instead; a deleted profile keeps its stored name and falls back to initials.
+
+All four archive functions (`loadMatchHistory`, `saveMatch`, `deleteMatch`, `clearMatchHistory`) are async. `migrateLegacyMatches` moves a localStorage-era archive across on first use — once per page load, and it only drops the old key after confirming a record reads back out of IndexedDB, so a browser without IndexedDB cannot lose the history. Migrated records go through `hydrateMatch`, so they shed their embedded avatars on the way. `DartHistoryPage` holds `matches` as `StoredMatch[] | null` (null = loading) and treats writes as fire-and-forget, updating the list in place rather than re-reading.
 
 `computeAggregateStats(ScoredLeg[])` in `dartCounterTypes.ts` is the general form: it pairs each leg with the starting score it was played at, so 301 and 501 legs can be totalled together. `computePlayerStats(legs, startingScore)` is the single-match wrapper.
 
@@ -120,7 +151,9 @@ Every finished match is written to localStorage under `darts-counter-match-histo
 
 - **Players** — per-player aggregates (keyed on `playerId`), one player at a time. A `PlayerSelect` dropdown picks the player and `StatsTable` gets a single column; ten profiles side by side was unreadable. The selection falls back to the top of the ranking whenever the picked player has no match in the current range.
 - **Records** — leaderboards from `computeRecords(matches)` in `matchHistory.ts`: fewest darts in a leg, best leg/set/match average, highest score in a visit, highest checkout. Each player contributes only their **personal best** per record, so one hot night cannot fill every place. `fewestDarts` ranks ascending (`lowerIsBetter`), the rest descending; ties keep the more recent occurrence because matches arrive newest-first. Averages are per visit, the same convention as every other average in the app (`legAverage` / `legScored` in `dartCounterTypes.ts`). Darts and checkout records only come from won legs — an unfinished leg has no dart count or finish. Cards show five places and expand.
-- **Matches** — each match with its own expandable stats table.
+- **Matches** — each match with its own expandable stats, scopeable to a set or a single leg.
+
+`MatchStatsTabs` owns the match / set / leg scoping used by both the post-match screen and the archive's match cards. It takes each player's `LegHistory[]` and derives the tabs from the data: whole match first, then each set with its legs nested after it, and set tabs only once a match actually spans more than one set. A single-leg match gets no tab strip at all — the leg tab would only repeat the match tab.
 
 Players and Matches render through `StatsTable`, which shows each column's avatar above the name.
 

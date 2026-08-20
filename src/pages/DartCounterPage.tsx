@@ -14,12 +14,81 @@ import {
   playerName,
 } from "../utils/dartCounterTypes";
 import { buildStoredMatch, saveMatch } from "../utils/matchHistory";
-import { PlayerRef, onProfilesChanged, syncAllToProfiles } from "../utils/profiles";
+import { PlayerRef, onProfilesChanged, profileSlot, syncAllToProfiles } from "../utils/profiles";
 import PlayerAvatar from "../components/PlayerAvatar";
 import ProfileModal from "../components/ProfileModal";
 
 const COUNTER_STORAGE_KEY = "darts-counter-gamestate";
+const COUNTER_SETUP_KEY = "darts-counter-last-setup";
 const CALLER_MUTED_KEY = "darts-counter-caller-muted";
+
+/** The setup screen's fields, as they are remembered between matches. */
+interface CounterSetup {
+  slots: (PlayerRef | null)[];
+  startingScore: 301 | 501;
+  bestOfLegs: string;
+  bestOfSets: string;
+  doubleIn: boolean;
+  doubleOut: boolean;
+}
+
+const FRESH_SETUP: CounterSetup = {
+  slots: [null, null],
+  startingScore: 501,
+  bestOfLegs: "1",
+  bestOfSets: "1",
+  doubleIn: false,
+  doubleOut: true,
+};
+
+/**
+ * The setup the last match was started with, so a rematch is one tap away.
+ * Only profile *ids* are stored — names and avatars are read back from the
+ * profile store, and a seat whose profile has been deleted comes back empty.
+ */
+function loadLastSetup(): CounterSetup {
+  try {
+    const raw = window.localStorage.getItem(COUNTER_SETUP_KEY);
+    if (!raw) return FRESH_SETUP;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return FRESH_SETUP;
+    const p = parsed as Record<string, unknown>;
+    const ids = Array.isArray(p.playerIds) ? p.playerIds : [];
+    const slots = ids
+      .slice(0, 6)
+      .map((id) => profileSlot(typeof id === "string" ? id : null));
+    // The seat count is remembered too, but never below the two the screen shows.
+    while (slots.length < 2) slots.push(null);
+    return {
+      slots,
+      startingScore: p.startingScore === 301 ? 301 : 501,
+      bestOfLegs: typeof p.bestOfLegs === "string" ? p.bestOfLegs : FRESH_SETUP.bestOfLegs,
+      bestOfSets: typeof p.bestOfSets === "string" ? p.bestOfSets : FRESH_SETUP.bestOfSets,
+      doubleIn: !!p.doubleIn,
+      doubleOut: p.doubleOut !== false,
+    };
+  } catch {
+    return FRESH_SETUP;
+  }
+}
+
+function saveLastSetup(setup: CounterSetup) {
+  try {
+    window.localStorage.setItem(
+      COUNTER_SETUP_KEY,
+      JSON.stringify({
+        playerIds: setup.slots.map((s) => s?.id ?? null),
+        startingScore: setup.startingScore,
+        bestOfLegs: setup.bestOfLegs,
+        bestOfSets: setup.bestOfSets,
+        doubleIn: setup.doubleIn,
+        doubleOut: setup.doubleOut,
+      }),
+    );
+  } catch {
+    // ignore storage write failures (quota, private mode)
+  }
+}
 
 function loadCallerMuted(): boolean {
   try {
@@ -246,25 +315,28 @@ export default function DartCounterPage() {
 
   const [savedGame] = useState<CounterGame | null>(loadSavedGame);
 
-  // One entry per seat; null means "no profile chosen yet".
-  const [playerSlots, setPlayerSlots] = useState<(PlayerRef | null)[]>(() =>
+  // A match left in progress fills the screen behind the resume modal; failing
+  // that, the fields come back the way the last match was set up.
+  const [initialSetup] = useState<CounterSetup>(() =>
     savedGame
-      ? savedGame.players.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar }))
-      : [null, null],
+      ? {
+          slots: savedGame.players.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar })),
+          startingScore: savedGame.startingScore,
+          bestOfLegs: String(savedGame.matchFormat.bestOfLegs),
+          bestOfSets: String(savedGame.matchFormat.bestOfSets),
+          doubleIn: savedGame.matchFormat.doubleIn,
+          doubleOut: savedGame.matchFormat.doubleOut,
+        }
+      : loadLastSetup(),
   );
-  const [startingScore, setStartingScore] = useState<301 | 501>(() =>
-    savedGame ? savedGame.startingScore : 501,
-  );
-  const [bestOfLegs, setBestOfLegs] = useState(() =>
-    savedGame ? String(savedGame.matchFormat.bestOfLegs) : "1",
-  );
-  const [bestOfSets, setBestOfSets] = useState(() =>
-    savedGame ? String(savedGame.matchFormat.bestOfSets) : "1",
-  );
-  const [doubleIn, setDoubleIn] = useState(() => (savedGame ? savedGame.matchFormat.doubleIn : false));
-  const [doubleOut, setDoubleOut] = useState(() =>
-    savedGame ? savedGame.matchFormat.doubleOut : true,
-  );
+
+  // One entry per seat; null means "no profile chosen yet".
+  const [playerSlots, setPlayerSlots] = useState<(PlayerRef | null)[]>(initialSetup.slots);
+  const [startingScore, setStartingScore] = useState<301 | 501>(initialSetup.startingScore);
+  const [bestOfLegs, setBestOfLegs] = useState(initialSetup.bestOfLegs);
+  const [bestOfSets, setBestOfSets] = useState(initialSetup.bestOfSets);
+  const [doubleIn, setDoubleIn] = useState(initialSetup.doubleIn);
+  const [doubleOut, setDoubleOut] = useState(initialSetup.doubleOut);
 
   const [game, setGame] = useState<CounterGame | null>(null);
   const [numpadInput, setNumpadInput] = useState("");
@@ -449,6 +521,7 @@ export default function DartCounterPage() {
   function handleStartGame() {
     if (!setupValidation.valid) return;
     wakeCaller();
+    saveLastSetup({ slots: playerSlots, startingScore, bestOfLegs, bestOfSets, doubleIn, doubleOut });
     const legs = parseInt(bestOfLegs, 10);
     const sets = parseInt(bestOfSets, 10);
     const fmt: MatchFormat = { bestOfSets: sets, bestOfLegs: legs, doubleIn, doubleOut };
@@ -532,7 +605,7 @@ export default function DartCounterPage() {
       // A finished match is archived right away — the stats screen has no undo,
       // so this is the last point where the full leg history is in hand.
       if (nextGame.winnerId) {
-        saveMatch(buildStoredMatch(nextGame, Date.now()));
+        void saveMatch(buildStoredMatch(nextGame, Date.now()));
       }
     }
 

@@ -1,15 +1,6 @@
-import { useState } from "react";
 import { useTranslation } from "../hooks/useTranslation";
-import StatsTable from "./StatsTable";
-import {
-  CounterGame,
-  CounterPlayer,
-  LegHistory,
-  PlayerStats,
-  computePlayerStats,
-  getPlayerLegs,
-  playerName,
-} from "../utils/dartCounterTypes";
+import MatchStatsTabs from "./MatchStatsTabs";
+import { CounterGame, getPlayerLegs, playerName } from "../utils/dartCounterTypes";
 
 interface DartCounterStatsProps {
   game: CounterGame;
@@ -17,58 +8,8 @@ interface DartCounterStatsProps {
   onNewGame: () => void;
 }
 
-function getAllLegTabs(game: CounterGame): { setNum: number; legNum: number; key: string }[] {
-  const seen = new Set<string>();
-  const legs: { setNum: number; legNum: number; key: string }[] = [];
-
-  for (const player of game.players) {
-    for (const leg of player.completedLegs) {
-      const key = `${leg.setNum}-${leg.legNum}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        legs.push({ setNum: leg.setNum, legNum: leg.legNum, key });
-      }
-    }
-  }
-
-  const finalKey = `${game.currentSet}-${game.currentLeg}`;
-  if (!seen.has(finalKey)) {
-    legs.push({ setNum: game.currentSet, legNum: game.currentLeg, key: finalKey });
-  }
-
-  return legs.sort((a, b) => (a.setNum !== b.setNum ? a.setNum - b.setNum : a.legNum - b.legNum));
-}
-
-function getLegsForTab(
-  player: CounterPlayer,
-  game: CounterGame,
-  tabKey: string | null,
-): LegHistory[] {
-  const allLegs = getPlayerLegs(player, game);
-  if (!tabKey) return allLegs;
-  const [s, l] = tabKey.split("-").map(Number);
-  return allLegs.filter((leg) => leg.setNum === s && leg.legNum === l);
-}
-
 export default function DartCounterStats({ game, onPlayAgain, onNewGame }: DartCounterStatsProps) {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<string>("game");
-
-  const allLegTabs = getAllLegTabs(game);
-  const showSets = game.matchFormat.bestOfSets > 1;
-  const winnerIdx = game.players.findIndex((p) => p.id === game.winnerId);
-
-  const tabLegKey = activeTab === "game" ? null : activeTab;
-  const statsPerPlayer: PlayerStats[] = game.players.map((p) =>
-    computePlayerStats(getLegsForTab(p, game, tabLegKey), game.startingScore),
-  );
-
-  function tabLabel(leg: { setNum: number; legNum: number }): string {
-    if (showSets) {
-      return `${t("counter.stats.set", { n: leg.setNum })} ${t("counter.stats.leg", { n: leg.legNum })}`;
-    }
-    return t("counter.stats.leg", { n: leg.legNum });
-  }
 
   return (
     <main className="mx-auto max-w-xl px-4 py-4 md:py-5">
@@ -81,44 +22,15 @@ export default function DartCounterStats({ game, onPlayAgain, onNewGame }: DartC
         )}
       </div>
 
-      {/* Tabs */}
-      {/* px/py so the active tab's ring is not clipped by the scroll container */}
-      <div className="-mx-1 mb-3 flex gap-1.5 overflow-x-auto px-1 py-1">
-        <button
-          onClick={() => setActiveTab("game")}
-          className={[
-            "shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium transition",
-            activeTab === "game"
-              ? "bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/40"
-              : "bg-slate-800 text-slate-400 hover:bg-slate-700",
-          ].join(" ")}
-        >
-          {t("counter.stats.game")}
-        </button>
-        {allLegTabs.map((leg) => (
-          <button
-            key={leg.key}
-            onClick={() => setActiveTab(leg.key)}
-            className={[
-              "shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium transition",
-              activeTab === leg.key
-                ? "bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-500/40"
-                : "bg-slate-800 text-slate-400 hover:bg-slate-700",
-            ].join(" ")}
-          >
-            {tabLabel(leg)}
-          </button>
-        ))}
-      </div>
-
-      <StatsTable
-        columns={game.players.map((p, i) => ({
-          label: p.name,
-          playerId: p.id,
+      <MatchStatsTabs
+        players={game.players.map((p) => ({
+          id: p.id,
+          name: p.name,
           avatar: p.avatar,
-          winner: i === winnerIdx,
+          winner: p.id === game.winnerId,
+          legs: getPlayerLegs(p, game),
         }))}
-        stats={statsPerPlayer}
+        startingScore={game.startingScore}
         showDoubleRows={game.matchFormat.doubleOut}
       />
 

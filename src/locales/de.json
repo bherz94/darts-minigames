@@ -132,6 +132,7 @@
             "matchCount": "{n} Match(es)",
             "empty": "Noch keine beendeten Matches. Spiel ein Match, dann erscheint es hier.",
             "emptyRange": "Keine Matches in diesem Zeitraum",
+            "loading": "Verlauf wird geladen…",
             "backToCounter": "Zurück zum Zähler",
             "matches": "Matches",
             "boSets": "Bo{n} Sätze",
@@ -182,7 +183,8 @@
         "inGame": "Im Spiel",
         "takePhoto": "Kamera",
         "choosePhoto": "Galerie",
-        "removePhoto": "Foto entfernen"
+        "removePhoto": "Foto entfernen",
+        "viewPhoto": "Foto ansehen"
     },
     "validation": {
         "minRange": "Min muss >= 2 und <= 167 sein",

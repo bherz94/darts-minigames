@@ -10,18 +10,27 @@ import {
   legScored,
 } from "./dartCounterTypes";
 import { getProfile } from "./profiles";
+import { MATCH_STORE, idbClear, idbDelete, idbGet, idbGetAll, idbPut } from "./idb";
 
-export const MATCH_HISTORY_KEY = "darts-counter-match-history";
+/** Where the archive used to live; read once, then migrated into IndexedDB. */
+const LEGACY_MATCH_HISTORY_KEY = "darts-counter-match-history";
 
-/** Older matches are dropped once the archive grows past this. */
-const MAX_STORED_MATCHES = 200;
+/**
+ * Older matches are dropped once the archive grows past this. IndexedDB is not
+ * fighting for a 5 MB bucket, so the cap is about keeping the history page
+ * responsive rather than about space.
+ */
+const MAX_STORED_MATCHES = 2000;
 
 export interface StoredMatchPlayer {
   /** Profile id — the identity the archive aggregates on. */
   playerId: string;
-  /** Name and avatar as of match time; a live profile overrides both on display. */
+  /**
+   * Name as of match time, kept only so a deleted profile still has a label.
+   * No avatar: a copy per match per player is what used to bloat the archive,
+   * and the live profile supplies the picture anyway (`resolveIdentity`).
+   */
   name: string;
-  avatar?: string;
   setsWon: number;
   /** Every leg the player played, including the final one. */
   legs: LegHistory[];
@@ -96,7 +105,6 @@ function hydrateMatch(raw: unknown): StoredMatch | null {
       // Matches archived before profiles existed key on the name they were played under.
       playerId: typeof p.playerId === "string" && p.playerId ? p.playerId : p.name,
       name: p.name,
-      avatar: typeof p.avatar === "string" ? p.avatar : undefined,
       setsWon: typeof p.setsWon === "number" ? p.setsWon : 0,
       legs: (Array.isArray(p.legs) ? p.legs : [])
         .map(hydrateLeg)
@@ -120,27 +128,57 @@ function hydrateMatch(raw: unknown): StoredMatch | null {
   };
 }
 
-export function loadMatchHistory(): StoredMatch[] {
-  try {
-    const saved = window.localStorage.getItem(MATCH_HISTORY_KEY);
-    if (!saved) return [];
-    const parsed = JSON.parse(saved);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .map(hydrateMatch)
-      .filter((m): m is StoredMatch => m !== null)
-      .sort((a, b) => b.playedAt - a.playedAt);
-  } catch {
-    return [];
-  }
+let migration: Promise<void> | null = null;
+
+/**
+ * Moves a localStorage-era archive into IndexedDB, once per page load. The old
+ * key is only dropped once a record is confirmed readable from IndexedDB —
+ * otherwise a browser without IndexedDB would lose the whole history.
+ */
+function migrateLegacyMatches(): Promise<void> {
+  if (migration) return migration;
+
+  migration = (async () => {
+    let raw: string | null = null;
+    try {
+      raw = window.localStorage.getItem(LEGACY_MATCH_HISTORY_KEY);
+    } catch {
+      return;
+    }
+    if (!raw) return;
+
+    let matches: StoredMatch[] = [];
+    try {
+      const parsed = JSON.parse(raw);
+      matches = (Array.isArray(parsed) ? parsed : [])
+        .map(hydrateMatch)
+        .filter((m): m is StoredMatch => m !== null);
+    } catch {
+      matches = [];
+    }
+
+    for (const match of matches) await idbPut(MATCH_STORE, match);
+
+    const landed =
+      matches.length === 0 || (await idbGet<StoredMatch>(MATCH_STORE, matches[0].id)) !== null;
+    if (!landed) return;
+
+    try {
+      window.localStorage.removeItem(LEGACY_MATCH_HISTORY_KEY);
+    } catch {
+      // ignore; the migration is idempotent
+    }
+  })();
+
+  return migration;
 }
 
-function writeMatchHistory(matches: StoredMatch[]) {
-  try {
-    window.localStorage.setItem(MATCH_HISTORY_KEY, JSON.stringify(matches));
-  } catch {
-    // ignore storage write failures (quota, private mode)
-  }
+export async function loadMatchHistory(): Promise<StoredMatch[]> {
+  await migrateLegacyMatches();
+  return (await idbGetAll<unknown>(MATCH_STORE))
+    .map(hydrateMatch)
+    .filter((m): m is StoredMatch => m !== null)
+    .sort((a, b) => b.playedAt - a.playedAt);
 }
 
 /** Snapshot of a finished match, ready to be archived. */
@@ -154,28 +192,32 @@ export function buildStoredMatch(game: CounterGame, playedAt: number): StoredMat
     players: game.players.map((p) => ({
       playerId: p.id,
       name: p.name,
-      avatar: p.avatar,
       setsWon: p.setsWon,
       legs: getPlayerLegs(p, game),
     })),
   };
 }
 
-export function saveMatch(match: StoredMatch) {
-  const next = [match, ...loadMatchHistory()].slice(0, MAX_STORED_MATCHES);
-  writeMatchHistory(next);
+export async function saveMatch(match: StoredMatch): Promise<void> {
+  await migrateLegacyMatches();
+  await idbPut(MATCH_STORE, match);
+
+  const all = await idbGetAll<StoredMatch>(MATCH_STORE);
+  if (all.length <= MAX_STORED_MATCHES) return;
+  const excess = all
+    .sort((a, b) => b.playedAt - a.playedAt)
+    .slice(MAX_STORED_MATCHES);
+  for (const old of excess) await idbDelete(MATCH_STORE, old.id);
 }
 
-export function deleteMatch(id: string) {
-  writeMatchHistory(loadMatchHistory().filter((m) => m.id !== id));
+export async function deleteMatch(id: string): Promise<void> {
+  await migrateLegacyMatches();
+  await idbDelete(MATCH_STORE, id);
 }
 
-export function clearMatchHistory() {
-  try {
-    window.localStorage.removeItem(MATCH_HISTORY_KEY);
-  } catch {
-    // ignore storage write failures
-  }
+export async function clearMatchHistory(): Promise<void> {
+  await migrateLegacyMatches();
+  await idbClear(MATCH_STORE);
 }
 
 /**
@@ -219,7 +261,6 @@ export function aggregateByPlayer(matches: StoredMatch[]): PlayerAggregate[] {
           agg: {
             playerId: player.playerId,
             name: player.name,
-            avatar: player.avatar,
             matchesPlayed: 0,
             matchesWon: 0,
             lastPlayedAt: 0,
@@ -231,11 +272,10 @@ export function aggregateByPlayer(matches: StoredMatch[]): PlayerAggregate[] {
       entry.agg.matchesPlayed++;
       if (match.winnerId === player.playerId) entry.agg.matchesWon++;
       // Matches arrive newest-first, so the first row seen carries the freshest
-      // name/avatar for a profile that has since been deleted.
+      // name for a profile that has since been deleted.
       if (match.playedAt > entry.agg.lastPlayedAt) {
         entry.agg.lastPlayedAt = match.playedAt;
         entry.agg.name = player.name;
-        entry.agg.avatar = player.avatar;
       }
       for (const leg of player.legs) {
         entry.legs.push({ leg, startingScore: match.startingScore });
@@ -253,18 +293,17 @@ export function aggregateByPlayer(matches: StoredMatch[]): PlayerAggregate[] {
 }
 
 /**
- * A stored name/avatar is a snapshot from match time; the live profile wins when
- * it still exists, so renaming a profile relabels their whole history.
+ * The live profile is the source of truth for how a player is shown; the stored
+ * name is only the fallback for a profile that has been deleted, which is why
+ * renaming one relabels their whole history. A deleted profile keeps its name
+ * and falls back to initials for the avatar.
  */
-export function resolveIdentity(ref: {
-  playerId: string;
+export function resolveIdentity(ref: { playerId: string; name: string }): {
   name: string;
   avatar?: string;
-}): { name: string; avatar?: string } {
+} {
   const profile = getProfile(ref.playerId);
-  return profile
-    ? { name: profile.name, avatar: profile.avatar }
-    : { name: ref.name, avatar: ref.avatar };
+  return profile ? { name: profile.name, avatar: profile.avatar } : { name: ref.name };
 }
 
 export type RecordKey =
@@ -328,7 +367,6 @@ export function computeRecords(matches: StoredMatch[]): RecordList[] {
     rows.set(player.playerId, {
       playerId: player.playerId,
       name: player.name,
-      avatar: player.avatar,
       value,
       playedAt,
     });
@@ -382,11 +420,4 @@ export function computeRecords(matches: StoredMatch[]): RecordList[] {
         RECORD_META[key].lowerIsBetter ? a.value - b.value : b.value - a.value,
       ),
   }));
-}
-
-/** Stats for a single stored match, one entry per player, in seating order. */
-export function matchPlayerStats(match: StoredMatch): PlayerStats[] {
-  return match.players.map((p) =>
-    computeAggregateStats(p.legs.map((leg) => ({ leg, startingScore: match.startingScore }))),
-  );
 }

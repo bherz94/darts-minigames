@@ -1,12 +1,21 @@
 // Player profiles CRUD, persisted to localStorage under `darts-player-profiles`
 // as a plain array of Profile records. Reads are defensive (bad/legacy blobs
 // degrade to an empty list), mirroring the pattern in utils/matchHistory.ts.
+//
+// Avatars are two-tier: the thumbnail on the Profile is what every avatar in
+// the app renders, so that path stays synchronous; the full-resolution photo is
+// a Blob in IndexedDB, fetched only when someone opens it.
+
+import { AVATAR_STORE, idbDelete, idbGet, idbPut } from "./idb";
 
 export interface Profile {
   /** Stable hidden id — two players may share a name, never an id. */
   id: string;
   name: string;
-  /** Compressed square avatar as a JPEG data URL, or undefined when none is set. */
+  /**
+   * Square avatar *thumbnail* as a JPEG data URL, or undefined when none is
+   * set. The full-size photo lives in IndexedDB under the same id.
+   */
   avatar?: string;
   createdAt: number;
 }
@@ -71,6 +80,7 @@ export function upsertProfile(p: Profile) {
 }
 
 export function removeProfile(id: string) {
+  void deleteAvatarBlob(id);
   const list = loadProfiles();
   const next = list.filter((p) => p.id !== id);
   if (next.length !== list.length) {
@@ -109,6 +119,15 @@ export function syncToProfile<T extends PlayerRef>(slot: T): T {
   return { ...slot, name: p.name, avatar: p.avatar };
 }
 
+/**
+ * The live profile behind a remembered id, as a slot ref — or null when that
+ * profile is gone. A remembered setup must not re-seat a deleted player.
+ */
+export function profileSlot(id: string | null | undefined): PlayerRef | null {
+  const p = id ? getProfile(id) : undefined;
+  return p ? { id: p.id, name: p.name, avatar: p.avatar } : null;
+}
+
 export function syncAllToProfiles<T extends PlayerRef>(slots: T[]): T[] {
   let changed = false;
   const next = slots.map((s) => {
@@ -125,11 +144,68 @@ export function makeProfileId(): string {
 }
 
 /**
- * Turn a user-selected image file into a compact square avatar data URL: reject
- * non-images, centre-crop to a square, downscale to 128×128 and JPEG-compress —
- * localStorage is the backing store, so the raw camera photo cannot go in.
+ * The thumbnail is the one that lands in localStorage, base64 and all, so it
+ * stays small: 192px keeps the biggest avatar the app renders (h-20, so 80 CSS
+ * px) sharp on a 2-3x screen for ~15 KB. The full size is a Blob in IndexedDB,
+ * where there is room for it, and is only ever loaded by the lightbox.
  */
-export function processAvatarFile(file: File): Promise<string> {
+const THUMB_SIZE = 192;
+const THUMB_QUALITY = 0.8;
+const FULL_SIZE = 1024;
+const FULL_QUALITY = 0.85;
+
+/** A processed photo: the thumbnail to store on the profile, plus the original. */
+export interface ProcessedAvatar {
+  thumb: string;
+  full: Blob;
+}
+
+/** Centre-crop the largest square that fits, scaled to at most `size`. */
+function drawSquare(img: HTMLImageElement, size: number): HTMLCanvasElement | null {
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  // Never upscale a small source: that only inflates the stored bytes.
+  const target = Math.round(Math.min(size, side));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = target;
+  canvas.height = target;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  // Set after sizing the canvas — a resize resets the context state. Browsers
+  // otherwise pick a cheap sampler, which shows badly when a 12MP photo
+  // collapses to a few hundred pixels.
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  const sx = (img.naturalWidth - side) / 2;
+  const sy = (img.naturalHeight - side) / 2;
+  ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
+  return canvas;
+}
+
+function canvasBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+}
+
+/** The full-size photo behind a profile, or null when there is none stored. */
+export function loadAvatarBlob(id: string): Promise<Blob | null> {
+  return idbGet<Blob>(AVATAR_STORE, id);
+}
+
+export function saveAvatarBlob(id: string, blob: Blob): Promise<void> {
+  return idbPut(AVATAR_STORE, blob, id);
+}
+
+export function deleteAvatarBlob(id: string): Promise<void> {
+  return idbDelete(AVATAR_STORE, id);
+}
+
+/**
+ * Turn a user-selected image file into a thumbnail data URL plus a full-size
+ * JPEG blob: reject non-images, centre-crop to a square, downscale both and
+ * compress. The raw camera photo is never stored as-is.
+ */
+export function processAvatarFile(file: File): Promise<ProcessedAvatar> {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith("image/")) {
       reject(new Error("Not an image file"));
@@ -139,23 +215,20 @@ export function processAvatarFile(file: File): Promise<string> {
     const url = URL.createObjectURL(file);
     const img = new Image();
 
-    img.onload = () => {
+    img.onload = async () => {
       try {
-        const SIZE = 128;
-        const canvas = document.createElement("canvas");
-        canvas.width = SIZE;
-        canvas.height = SIZE;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
+        const thumbCanvas = drawSquare(img, THUMB_SIZE);
+        const fullCanvas = drawSquare(img, FULL_SIZE);
+        if (!thumbCanvas || !fullCanvas) {
           reject(new Error("Canvas not supported"));
           return;
         }
-        // Centre-crop the largest square that fits within the source image.
-        const side = Math.min(img.naturalWidth, img.naturalHeight);
-        const sx = (img.naturalWidth - side) / 2;
-        const sy = (img.naturalHeight - side) / 2;
-        ctx.drawImage(img, sx, sy, side, side, 0, 0, SIZE, SIZE);
-        resolve(canvas.toDataURL("image/jpeg", 0.8));
+        const full = await canvasBlob(fullCanvas, FULL_QUALITY);
+        if (!full) {
+          reject(new Error("Failed to encode image"));
+          return;
+        }
+        resolve({ thumb: thumbCanvas.toDataURL("image/jpeg", THUMB_QUALITY), full });
       } catch (err) {
         reject(err instanceof Error ? err : new Error("Failed to process image"));
       } finally {

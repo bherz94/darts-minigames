@@ -1,5 +1,5 @@
 import { randomUniqueCheckoutNumbers } from "./checkouts";
-import { PlayerRef } from "./profiles";
+import { PlayerRef, profileSlot } from "./profiles";
 
 export const WIN_LINES: [number, number, number][] = [
   [0, 1, 2],
@@ -218,6 +218,73 @@ export function buildStoredSetup(setup: Setup): Setup {
     player1: setup.player1 ?? null,
     player2: setup.player2 ?? null,
   };
+}
+
+export const SETUP_STORAGE_KEY = "darts-tictactoe-last-setup";
+
+export const FRESH_SETUP: Setup = {
+  separateBoards: false,
+  bestOf: "3",
+  min: "",
+  max: "",
+  player1Min: "",
+  player1Max: "",
+  player2Min: "",
+  player2Max: "",
+  player1: null,
+  player2: null,
+};
+
+/**
+ * The setup the last game was started with, so a rematch does not mean picking
+ * everything again. Only profile *ids* are stored — names and avatars are read
+ * back from the profile store, and a seat whose profile has been deleted comes
+ * back empty rather than as a ghost.
+ */
+export function loadLastSetup(): Setup {
+  try {
+    const raw = window.localStorage.getItem(SETUP_STORAGE_KEY);
+    if (!raw) return FRESH_SETUP;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) return FRESH_SETUP;
+    const str = (v: unknown, fallback = "") => (typeof v === "string" ? v : fallback);
+    return buildStoredSetup({
+      separateBoards: Boolean(parsed.separateBoards),
+      bestOf: str(parsed.bestOf, FRESH_SETUP.bestOf),
+      min: str(parsed.min),
+      max: str(parsed.max),
+      player1Min: str(parsed.player1Min),
+      player1Max: str(parsed.player1Max),
+      player2Min: str(parsed.player2Min),
+      player2Max: str(parsed.player2Max),
+      player1: profileSlot(str(parsed.player1Id)),
+      player2: profileSlot(str(parsed.player2Id)),
+    });
+  } catch {
+    return FRESH_SETUP;
+  }
+}
+
+export function saveLastSetup(setup: Setup) {
+  try {
+    window.localStorage.setItem(
+      SETUP_STORAGE_KEY,
+      JSON.stringify({
+        separateBoards: setup.separateBoards,
+        bestOf: setup.bestOf,
+        min: setup.min,
+        max: setup.max,
+        player1Min: setup.player1Min,
+        player1Max: setup.player1Max,
+        player2Min: setup.player2Min,
+        player2Max: setup.player2Max,
+        player1Id: setup.player1?.id ?? null,
+        player2Id: setup.player2?.id ?? null,
+      }),
+    );
+  } catch {
+    // ignore storage write failures (quota, private mode)
+  }
 }
 
 export function createBoard(min: string | number, max: string | number, symbol: PlayerSymbol): Board {

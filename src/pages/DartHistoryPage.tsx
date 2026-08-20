@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "../hooks/useTranslation";
 import { setBackInterceptor } from "../components/Header";
+import MatchStatsTabs from "../components/MatchStatsTabs";
 import StatsTable from "../components/StatsTable";
 import PlayerAvatar from "../components/PlayerAvatar";
 import PlayerSelect from "../components/PlayerSelect";
@@ -15,7 +16,6 @@ import {
   deleteMatch,
   filterMatches,
   loadMatchHistory,
-  matchPlayerStats,
   resolveIdentity,
 } from "../utils/matchHistory";
 import { onProfilesChanged } from "../utils/profiles";
@@ -120,7 +120,8 @@ function RecordCard({ list }: { list: RecordList }) {
 export default function DartHistoryPage() {
   const { t, language } = useTranslation();
 
-  const [matches, setMatches] = useState<StoredMatch[]>(loadMatchHistory);
+  // null while the archive is still coming out of IndexedDB.
+  const [matches, setMatches] = useState<StoredMatch[] | null>(null);
   const [range, setRange] = useState<HistoryRange>("all");
   const [tab, setTab] = useState<Tab>("players");
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
@@ -137,11 +138,24 @@ export default function DartHistoryPage() {
     return () => setBackInterceptor(null);
   }, []);
 
+  useEffect(() => {
+    let alive = true;
+    void loadMatchHistory().then((loaded) => {
+      if (alive) setMatches(loaded);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // Renaming a profile relabels its whole history, so re-read on any change.
   const [profileRevision, setProfileRevision] = useState(0);
   useEffect(() => onProfilesChanged(() => setProfileRevision((n) => n + 1)), []);
 
-  const visible = useMemo(() => filterMatches(matches, range, now), [matches, range, now]);
+  const visible = useMemo(
+    () => filterMatches(matches ?? [], range, now),
+    [matches, range, now],
+  );
   const aggregates = useMemo(
     () => aggregateByPlayer(visible),
     // profileRevision re-runs the identity lookups inside aggregateByPlayer
@@ -162,14 +176,15 @@ export default function DartHistoryPage() {
   const selected =
     aggregates.find((a) => a.playerId === selectedPlayerId) ?? aggregates[0] ?? null;
 
+  // Writes are fire-and-forget; the list is updated in place rather than re-read.
   function handleDelete(id: string) {
-    deleteMatch(id);
-    setMatches(loadMatchHistory());
+    void deleteMatch(id);
+    setMatches((prev) => (prev ?? []).filter((m) => m.id !== id));
     setOpenMatchId((prev) => (prev === id ? null : prev));
   }
 
   function handleClearAll() {
-    clearMatchHistory();
+    void clearMatchHistory();
     setMatches([]);
     setConfirmClear(false);
     setOpenMatchId(null);
@@ -185,7 +200,11 @@ export default function DartHistoryPage() {
           </p>
         </div>
 
-        {matches.length === 0 ? (
+        {matches === null ? (
+          <div className="rounded-2xl border border-slate-700 bg-slate-900 p-8 text-center text-slate-400">
+            {t("counter.archive.loading")}
+          </div>
+        ) : matches.length === 0 ? (
           <div className="rounded-2xl border border-slate-700 bg-slate-900 p-8 text-center">
             <p className="text-slate-400">{t("counter.archive.empty")}</p>
             <button
@@ -280,7 +299,7 @@ export default function DartHistoryPage() {
                   const winnerIdx = match.players.findIndex(
                     (p) => p.playerId === match.winnerId,
                   );
-                  // Live profiles win over the name/avatar stored at match time.
+                  // The live profile supplies the picture and the current name.
                   const people = match.players.map((p) => ({ ...p, ...resolveIdentity(p) }));
                   return (
                     <div
@@ -324,14 +343,15 @@ export default function DartHistoryPage() {
 
                       {open && (
                         <div className="border-t border-slate-800 p-3">
-                          <StatsTable
-                            columns={people.map((p, i) => ({
-                              label: p.name,
-                              playerId: p.playerId,
+                          <MatchStatsTabs
+                            players={people.map((p, i) => ({
+                              id: p.playerId,
+                              name: p.name,
                               avatar: p.avatar,
                               winner: i === winnerIdx,
+                              legs: p.legs,
                             }))}
-                            stats={matchPlayerStats(match)}
+                            startingScore={match.startingScore}
                             showDoubleRows={match.matchFormat.doubleOut}
                           />
                           <button
