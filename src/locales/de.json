@@ -54,6 +54,7 @@
             "nextSet": "Nächster Satz",
             "doubleInRequired": "Erst mit einem Double einsteigen",
             "doubledIn": "Double getroffen",
+            "checkout": "Checkout",
             "finishDartTitle": "Mit welchem Dart ausgecheckt?",
             "finishDartDescription": "Wähle den Dart, mit dem du in diesem Besuch ausgecheckt hast.",
             "dart1": "1. Dart",

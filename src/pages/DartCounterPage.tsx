@@ -4,7 +4,7 @@ import DartCounterStats from "../components/DartCounterStats";
 import { setBackInterceptor } from "../components/Header";
 import { caller } from "../utils/caller";
 import { clipsForThrow, isFinishRange } from "../utils/callerCues";
-import { minDartsToFinish } from "../utils/checkouts";
+import { checkoutRoute, minDartsToFinish } from "../utils/checkouts";
 import {
   CounterGame,
   CounterPlayer,
@@ -1165,6 +1165,26 @@ export default function DartCounterPage() {
               const recentHistory = player.history.slice(-3);
               const notOpened = matchFormat.doubleIn && !player.hasOpenedScoring;
 
+              // Suggested way out, for the player on throw only — and not while
+              // they still have to double in, since no route starts there.
+              const finishRoute =
+                isActive && !notOpened ? checkoutRoute(player.score, matchFormat.doubleOut) : null;
+              const finishHint = finishRoute && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                    {t("counter.game.checkout")}
+                  </span>
+                  {finishRoute.map((dart, k) => (
+                    <span
+                      key={k}
+                      className="rounded-md bg-cyan-500/10 px-1.5 py-0.5 text-xs font-semibold text-cyan-300"
+                    >
+                      {dart}
+                    </span>
+                  ))}
+                </div>
+              );
+
               // Head-to-head: both players keep a full card, the active one lit up
               if (twoPlayer) {
                 return (
@@ -1223,6 +1243,9 @@ export default function DartCounterPage() {
                         <span className="mt-2 rounded-lg bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-400">
                           {t("counter.game.bust")}
                         </span>
+                      )}
+                      {finishHint && (
+                        <div className="mt-2 flex w-full justify-center">{finishHint}</div>
                       )}
                     </div>
 
@@ -1365,6 +1388,7 @@ export default function DartCounterPage() {
                           ))}
                         </div>
                       )}
+                      {finishHint && <div className="mt-2">{finishHint}</div>}
                     </div>
                   </div>
 

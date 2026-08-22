@@ -96,6 +96,14 @@ Three or more players get the stacked cards: the player on throw keeps a full ca
 
 After a double-out checkout the counter asks which dart landed the double, and that answer sets the leg's dart count. `minDartsToFinish(score, doubleOut)` in `utils/checkouts.ts` bounds the question: a dart can score nothing, so anything reachable in *k* darts is reachable in *k*+1 too, which makes the minimum the only bound worth storing. 40 is a one-darter (D20), 110 needs two (T20 + bull), 120 and up need all three. Options below the minimum are not offered, and a finish with only one possible answer (minimum 3) skips the modal and commits `finishingDart: 3` straight away. A score that cannot be finished at all (a bogey number typed by hand) returns `null` and falls back to offering all three rather than dead-ending.
 
+### Checkout suggestions
+
+Once the player on throw is on a finish, their card shows the way out — `Checkout  T20  T19  D12` — from `checkoutRoute(score, doubleOut)` in `utils/checkouts.ts`, one label per dart (`S`/`D`/`T` + number, plus `25` and `Bull`).
+
+Double-out reads `DOUBLE_OUT_CHECKOUTS`, the standard pub chart hard-coded for all 162 finishable scores (2–170 minus the bogey numbers). It is the *common* way out rather than the mathematically cheapest, which is why 90 is T18 D18 and not T20 S10 D10 — a generated route cannot express that preference. Straight-out has no such chart in common use, so it is searched instead: iterative deepening for the fewest darts, biggest dart first inside each depth. The search also backs up double-out for anything the table were to miss.
+
+The hint is rendered for the active player only, in both the stacked and the two-player layouts, and is suppressed while double-in is still pending (no listed route starts with the opening double). A score with no one-visit finish returns null, so bogey numbers and anything over 170 simply show nothing.
+
 ### Storage layout
 
 Two backends, split by what grows:

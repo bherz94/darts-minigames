@@ -54,6 +54,7 @@
             "nextSet": "Next Set",
             "doubleInRequired": "Must hit a double to start scoring",
             "doubledIn": "Doubled in",
+            "checkout": "Checkout",
             "finishDartTitle": "Which dart did you finish on?",
             "finishDartDescription": "Select the dart you checked out with this visit.",
             "dart1": "1st dart",
