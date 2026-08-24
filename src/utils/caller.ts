@@ -200,19 +200,28 @@ export const caller = {
   /**
    * Checkout announcement: "You require ..." then the remaining score.
    *
-   * Single digits use dedicated neutral recordings, because the ordinary score
-   * files say "Five scored." — which would chain into "You require five
-   * scored." Everything from 10 up reuses the normal number clip.
+   * The number comes from the flat `require-N` recording rather than the score
+   * clip of the same value. Score clips are a reaction to a visit and are
+   * performed as one ("[excited] One hundred and forty!"), which after "You
+   * require" sounds like the caller is celebrating; a requirement is
+   * information and is read level. The single digits also differ in wording —
+   * the score files say "Five scored."
    *
-   * Every finishable score from 2 to 170 has a clip; the seven that are not
-   * finishable (159, 162, 163, 165, 166, 168, 169) never need announcing.
+   * Resolved inside the queue rather than up front: the manifest may still be
+   * in flight, and packs generated before the flat readings existed only have
+   * `require-1` to `require-9`, so anything missing falls back to the score
+   * clip instead of going silent.
    */
   require(remaining: number): Promise<void> {
-    const number = remaining >= 1 && remaining <= 9
-      ? `require-${remaining}`
-      : scoreClip(remaining);
+    queue = queue.then(async () => {
+      await loadManifest();
 
-    return enqueue(["you-require", number]);
+      const flat = `require-${remaining}`;
+      await playOnce("you-require");
+      await playOnce(exists(flat) ? flat : scoreClip(remaining));
+    });
+
+    return queue;
   },
 
   /** Play several clips back to back, e.g. ["180", "great-darts"]. */

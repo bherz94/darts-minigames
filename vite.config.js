@@ -21,7 +21,9 @@ export default defineConfig(({ command }) => ({
             handler: "CacheFirst",
             options: {
               cacheName: "caller-audio",
-              expiration: { maxEntries: 250 },
+              // Above the pack size (352 files: 172 scores, 16 calls,
+              // 164 requirement numbers) so nothing evicts mid-match.
+              expiration: { maxEntries: 400 },
               // Audio responses are opaque when served cross-origin; 0 covers
               // the same-origin 200 case we actually have.
               cacheableResponse: { statuses: [0, 200] },
