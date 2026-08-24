@@ -341,6 +341,8 @@ export default function DartCounterPage() {
   const [game, setGame] = useState<CounterGame | null>(null);
   const [numpadInput, setNumpadInput] = useState("");
   const [doubleInHit, setDoubleInHit] = useState(false);
+  // Player ids in bull-off finishing order, built by tapping on the bull screen
+  const [bullOrder, setBullOrder] = useState<string[]>([]);
   const [doubleOutConfirm, setDoubleOutConfirm] = useState<{
     idx: number;
     effectiveScore: number;
@@ -551,12 +553,40 @@ export default function DartCounterPage() {
     });
     setNumpadInput("");
     setDoubleInHit(false);
+    setBullOrder([]);
   }
 
   function handleBullWinner(idx: number) {
     if (!game) return;
     void caller.call("game-on");
     setGame({ ...game, legStartPlayerIndex: idx, currentPlayerIndex: idx });
+  }
+
+  function toggleBullOrder(id: string) {
+    setBullOrder((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  /**
+   * Commits the bull-off order for three or more players by reordering
+   * `players` itself — the throw rotation, the cards and the leg rotation all
+   * read that array, and at bull time no one has thrown yet, so there is no
+   * history to keep in step.
+   */
+  function handleBullOrderConfirm() {
+    if (!game) return;
+    const ranked = bullOrder
+      .map((id) => game.players.find((p) => p.id === id))
+      .filter((p): p is CounterPlayer => !!p);
+    // The last player never has to be tapped: whoever is left is last.
+    const rest = game.players.filter((p) => !bullOrder.includes(p.id));
+    void caller.call("game-on");
+    setGame({
+      ...game,
+      players: [...ranked, ...rest],
+      legStartPlayerIndex: 0,
+      currentPlayerIndex: 0,
+    });
+    setBullOrder([]);
   }
 
   function commitThrow(
@@ -738,6 +768,7 @@ export default function DartCounterPage() {
     setDoubleOutConfirm(null);
     setLeaveModalOpen(false);
     setHistoryPopupPlayer(null);
+    setBullOrder([]);
   }
 
   function handlePlayAgain() {
@@ -768,6 +799,7 @@ export default function DartCounterPage() {
     });
     setNumpadInput("");
     setDoubleInHit(false);
+    setBullOrder([]);
   }
 
   function pressDigit(d: number) {
@@ -1561,24 +1593,105 @@ export default function DartCounterPage() {
         </div>
       )}
 
-      {/* Bull-off popup */}
+      {/* Bull-off popup — one tap picks the winner head-to-head, a tapped
+          ranking sets the whole throw order for three or more players */}
       {bullPending && game && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-            <h2 className="text-xl font-bold">{t("counter.bull.title")}</h2>
-            <p className="mt-1 text-sm text-slate-400">{t("counter.bull.description")}</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4 py-4">
+          <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <h2 className="text-xl font-bold">
+              {twoPlayer ? t("counter.bull.title") : t("counter.bull.orderTitle")}
+            </h2>
+            <p className="mt-1 text-sm text-slate-400">
+              {twoPlayer ? t("counter.bull.description") : t("counter.bull.orderDescription")}
+            </p>
             <div className="mt-5 grid gap-3">
-              {game.players.map((p, i) => (
-                <button
-                  key={p.id}
-                  onClick={() => handleBullWinner(i)}
-                  className="flex items-center gap-3 rounded-xl border border-slate-600 bg-slate-800 px-4 py-3 text-left font-medium text-white transition hover:border-cyan-500/60 hover:bg-cyan-500/10 hover:text-cyan-300"
-                >
-                  <PlayerAvatar name={p.name} id={p.id} avatar={p.avatar} />
-                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                </button>
-              ))}
+              {game.players.map((p, i) => {
+                if (twoPlayer) {
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => handleBullWinner(i)}
+                      className="flex items-center gap-3 rounded-xl border border-slate-600 bg-slate-800 px-4 py-3 text-left font-medium text-white transition hover:border-cyan-500/60 hover:bg-cyan-500/10 hover:text-cyan-300"
+                    >
+                      <PlayerAvatar name={p.name} id={p.id} avatar={p.avatar} />
+                      <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                    </button>
+                  );
+                }
+
+                const rank = bullOrder.indexOf(p.id);
+                // Whoever is left over once everyone else is placed is last by
+                // elimination, so their place is shown without being tapped.
+                const impliedLast = rank === -1 && bullOrder.length === game.players.length - 1;
+                const placed = rank >= 0;
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => toggleBullOrder(p.id)}
+                    className={[
+                      "flex items-center gap-3 rounded-xl border px-4 py-3 text-left font-medium transition",
+                      placed
+                        ? "border-cyan-500/60 bg-cyan-500/10 text-cyan-300"
+                        : "border-slate-600 bg-slate-800 text-white hover:border-cyan-500/60 hover:bg-cyan-500/10 hover:text-cyan-300",
+                    ].join(" ")}
+                  >
+                    <span
+                      className={[
+                        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold",
+                        placed
+                          ? "bg-cyan-500 text-slate-950"
+                          : impliedLast
+                            ? "bg-slate-700 text-slate-300"
+                            : "bg-slate-800 text-slate-600 ring-1 ring-slate-700",
+                      ].join(" ")}
+                    >
+                      {placed ? rank + 1 : impliedLast ? game.players.length : "·"}
+                    </span>
+                    <PlayerAvatar name={p.name} id={p.id} avatar={p.avatar} />
+                    <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                  </button>
+                );
+              })}
             </div>
+            {!twoPlayer && (
+              <>
+                <div className="mt-4 min-h-5 text-center text-sm text-slate-400">
+                  {bullOrder.length > 0 &&
+                    [
+                      ...bullOrder.map((id) => game.players.find((p) => p.id === id)?.name ?? ""),
+                      ...(bullOrder.length === game.players.length - 1
+                        ? game.players.filter((p) => !bullOrder.includes(p.id)).map((p) => p.name)
+                        : []),
+                    ].join(" → ")}
+                </div>
+                <div className="mt-3 flex gap-3">
+                  <button
+                    onClick={() => setBullOrder([])}
+                    disabled={bullOrder.length === 0}
+                    className={[
+                      "rounded-xl px-4 py-3 text-sm font-medium transition",
+                      bullOrder.length === 0
+                        ? "bg-slate-800 text-slate-600"
+                        : "bg-slate-800 text-slate-300 hover:bg-slate-700",
+                    ].join(" ")}
+                  >
+                    {t("counter.bull.clearOrder")}
+                  </button>
+                  <button
+                    onClick={handleBullOrderConfirm}
+                    disabled={bullOrder.length < game.players.length - 1}
+                    className={[
+                      "flex-1 rounded-xl px-4 py-3 font-semibold transition",
+                      bullOrder.length < game.players.length - 1
+                        ? "bg-slate-800 text-slate-600"
+                        : "bg-cyan-500 text-slate-950 hover:bg-cyan-400",
+                    ].join(" ")}
+                  >
+                    {t("counter.setup.startGame")}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

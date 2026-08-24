@@ -96,6 +96,14 @@ Three or more players get the stacked cards: the player on throw keeps a full ca
 
 After a double-out checkout the counter asks which dart landed the double, and that answer sets the leg's dart count. `minDartsToFinish(score, doubleOut)` in `utils/checkouts.ts` bounds the question: a dart can score nothing, so anything reachable in *k* darts is reachable in *k*+1 too, which makes the minimum the only bound worth storing. 40 is a one-darter (D20), 110 needs two (T20 + bull), 120 and up need all three. Options below the minimum are not offered, and a finish with only one possible answer (minimum 3) skips the modal and commits `finishingDart: 3` straight away. A score that cannot be finished at all (a bogey number typed by hand) returns `null` and falls back to offering all three rather than dead-ending.
 
+### Bull-off
+
+A match opens on the bull screen (`legStartPlayerIndex === null`, set by `handleStartGame` and `handlePlayAgain`; later legs just rotate). Two players get the one-tap question — who won the bull starts, card positions unchanged. Three or more get a tapped ranking instead: tapping a player appends them to `bullOrder`, tapping them again takes them out, and rows keep their setup position so nothing moves under your finger — the place is shown as a numbered badge plus a `Sam → Ben → Dean` preview. The last player is never tapped; whoever is left over is last by elimination, so the confirm button unlocks at *n*−1 picks.
+
+Confirming reorders `game.players` itself rather than storing a separate order: the throw rotation, the leg rotation, the cards and the archive all read that array, and at bull time nobody has thrown, so there is no history to keep in step. `legStartPlayerIndex` and `currentPlayerIndex` then both go to 0.
+
+Why it exists: only asking for the bull *winner* keeps the setup order for everyone behind them, so with three players a preconfigured Dean, Sam, Ben stays wrong even after Sam is named the winner.
+
 ### Checkout suggestions
 
 Once the player on throw is on a finish, their card shows the way out — `Checkout  T20  T19  D12` — from `checkoutRoute(score, doubleOut)` in `utils/checkouts.ts`, one label per dart (`S`/`D`/`T` + number, plus `25` and `Bull`).

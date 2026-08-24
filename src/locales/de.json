@@ -88,7 +88,10 @@
         },
         "bull": {
             "title": "Wer hat den Bull gewonnen?",
-            "description": "Der Spieler, der am nächsten am Bull liegt, wirft zuerst."
+            "description": "Der Spieler, der am nächsten am Bull liegt, wirft zuerst.",
+            "orderTitle": "Reihenfolge auslosen",
+            "orderDescription": "Tippe die Spieler in der Reihenfolge des Bull-Wurfs an — am nächsten am Bull zuerst.",
+            "clearOrder": "Neu wählen"
         },
         "validation": {
             "emptySlot": "Wähle für jeden Platz einen Spieler",

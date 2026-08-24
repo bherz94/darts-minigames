@@ -88,7 +88,10 @@
         },
         "bull": {
             "title": "Who won the bull?",
-            "description": "The player closest to the bull throws first."
+            "description": "The player closest to the bull throws first.",
+            "orderTitle": "Bull-off order",
+            "orderDescription": "Tap the players in the order they finished the bull-off — closest to the bull first.",
+            "clearOrder": "Start over"
         },
         "validation": {
             "emptySlot": "Choose a player for every slot",
