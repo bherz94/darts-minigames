@@ -9,9 +9,9 @@ npm run dev       # Start dev server (Vite HMR)
 npm run build     # Type-check (tsc --noEmit) then production build (outputs to dist/)
 npm run preview   # Preview production build locally
 npm run lint      # ESLint (flat config, ESLint 9+ with typescript-eslint)
+npm test          # Vitest, single run (picks up **/*.test.ts)
+npm run test:watch # Vitest in watch mode
 ```
-
-There are no test commands — this project has no test suite.
 
 ## Architecture
 
