@@ -10,15 +10,25 @@ import {
   type DartHit,
   type Point,
 } from "../autoscore/boardGeometry";
+import { centreSquare, isInsideCrop, sampleStem, toYoloLabels } from "../autoscore/labels";
+import {
+  hasLabel,
+  pickDatasetFolder,
+  renderCrop,
+  saveSample,
+  supportsDatasetFolder,
+  type DatasetFolder,
+} from "../autoscore/dataset";
 
 /**
  * Photo test page for auto-scoring: load a photo, tap the four calibration
  * points and up to three dart tips, and read off the score. All points are
- * kept in the photo's own pixel coordinates (naturalWidth × naturalHeight),
+ * kept in the photo's own pixel coordinates (naturalWidth Ã— naturalHeight),
  * so they stay valid at any zoom and can later double as training labels.
  */
 
-type Photo = { url: string; width: number; height: number };
+type Photo = { url: string; width: number; height: number; stem: string };
+type Status = { kind: "ok" | "info" | "error"; text: string };
 type DragTarget = { kind: "calibration" | "dart"; index: number };
 
 const CALIBRATION_STEPS = [
@@ -49,8 +59,16 @@ export default function AutoScorePage() {
   const [zoomIndex, setZoomIndex] = useState(0);
   const [drag, setDrag] = useState<DragTarget | null>(null);
   const [renderedWidth, setRenderedWidth] = useState(1);
+  // Labelling (desktop only): a batch of photos worked through one by one.
+  const [queue, setQueue] = useState<File[]>([]);
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [folder, setFolder] = useState<DatasetFolder | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<Status | null>(null);
+  const canLabel = useMemo(supportsDatasetFolder, []);
 
   const viewportRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const urlRef = useRef<string | null>(null);
@@ -96,7 +114,7 @@ export default function AutoScorePage() {
     return darts.map((p) => scoreBoardPoint(mappers.toBoard(p)));
   }, [mappers, darts]);
 
-  // Board wireframe in image pixels — rings as sampled polylines, wires as lines.
+  // Board wireframe in image pixels â€” rings as sampled polylines, wires as lines.
   const overlay = useMemo(() => {
     if (!mappers || mappers === "invalid") return null;
     const { toImage } = mappers;
@@ -116,23 +134,104 @@ export default function AutoScorePage() {
   // One screen pixel, in image pixels.
   const unit = photo ? photo.width / renderedWidth : 1;
 
-  function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
+  // The centre square the model sees â€” training images are cropped to exactly this.
+  const crop = photo ? centreSquare(photo.width, photo.height) : null;
+  const pointOutsideCrop =
+    crop !== null && [...calibration, ...darts].some((p) => !isInsideCrop(p, crop));
+
+  /**
+   * Shows `file`. With `keepBoardPoints`, board points from the previous photo
+   * stay (when the size matches) â€” photos from one session usually share a
+   * phone position, so they only need a check and maybe a nudge.
+   */
+  function loadFile(file: File, keepBoardPoints: boolean) {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       urlRef.current = url;
-      setPhoto({ url, width: img.naturalWidth, height: img.naturalHeight });
-      setCalibration([]);
+      const sameSize = photo?.width === img.naturalWidth && photo?.height === img.naturalHeight;
+      const keep = keepBoardPoints && sameSize && calibration.length === 4;
+      setPhoto({ url, width: img.naturalWidth, height: img.naturalHeight, stem: sampleStem(file.name) });
+      if (!keep) setCalibration([]);
       setDarts([]);
       setZoomIndex(0);
+      setStatus(keep ? { kind: "info", text: t("autoscore.label.carriedOver") } : null);
     };
-    img.onerror = () => URL.revokeObjectURL(url);
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      setStatus({ kind: "error", text: t("autoscore.label.loadFailed", { name: file.name }) });
+    };
     img.src = url;
   }
+
+  /** Opens photo `index` of `list`, skipping photos that already have a label file. */
+  async function openFromQueue(list: File[], index: number, keepBoardPoints: boolean) {
+    let i = index;
+    if (folder) while (i < list.length && (await hasLabel(folder, sampleStem(list[i].name)))) i++;
+    if (i >= list.length) {
+      setStatus({ kind: "ok", text: t("autoscore.label.batchDone") });
+      return false;
+    }
+    setQueueIndex(i);
+    loadFile(list[i], keepBoardPoints);
+    return true;
+  }
+
+  function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    setQueue(files);
+    void openFromQueue(files, 0, false);
+  }
+
+  async function chooseFolder() {
+    const picked = await pickDatasetFolder();
+    if (picked) setFolder(picked);
+  }
+
+  const canSave = !!folder && !!photo && !!mappers && mappers !== "invalid" && !pointOutsideCrop && !saving;
+  const hasNext = queueIndex < queue.length - 1;
+
+  async function saveLabels() {
+    const img = imgRef.current;
+    if (!canSave || !folder || !photo || !crop || !img) return;
+    setSaving(true);
+    try {
+      const labels = toYoloLabels(crop, calibration, darts);
+      const image = await renderCrop(img, crop);
+      await saveSample(folder, photo.stem, image, labels);
+      const saved = t("autoscore.label.saved", { name: photo.stem, n: darts.length });
+      setStatus({ kind: "ok", text: saved });
+      if (hasNext) {
+        const opened = await openFromQueue(queue, queueIndex + 1, true);
+        if (!opened) setStatus({ kind: "ok", text: `${saved} ${t("autoscore.label.batchDone")}` });
+      }
+    } catch (err) {
+      setStatus({ kind: "error", text: t("autoscore.label.saveFailed", { error: String(err) }) });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // Keyboard: Enter saves, Backspace undoes â€” labelling hundreds of photos is mostly this.
+  useEffect(() => {
+    if (!canLabel) return;
+    function onKey(e: KeyboardEvent) {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.key === "Enter" && canSave) {
+        e.preventDefault();
+        void saveLabels();
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        undo();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   function toImagePoint(clientX: number, clientY: number): Point | null {
     const svg = svgRef.current;
@@ -210,12 +309,12 @@ export default function AutoScorePage() {
 
       <div className="mt-4 flex flex-wrap gap-2">
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-sm font-medium text-cyan-300 transition hover:bg-cyan-500/20">
-          📷 {t("autoscore.takePhoto")}
-          <input type="file" accept="image/*" capture="environment" onChange={handleFile} className="hidden" />
+          ðŸ“· {t("autoscore.takePhoto")}
+          <input type="file" accept="image/*" capture="environment" onChange={handleFiles} className="hidden" />
         </label>
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 transition hover:bg-slate-700">
-          🖼️ {t("autoscore.choosePhoto")}
-          <input type="file" accept="image/*" onChange={handleFile} className="hidden" />
+          ðŸ–¼ï¸ {t("autoscore.choosePhoto")}
+          <input type="file" accept="image/*" multiple onChange={handleFiles} className="hidden" />
         </label>
       </div>
 
@@ -232,9 +331,9 @@ export default function AutoScorePage() {
               className="h-9 w-9 rounded-lg border border-slate-700 bg-slate-900 text-lg text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
               aria-label={t("autoscore.zoomOut")}
             >
-              −
+              âˆ’
             </button>
-            <span className="w-12 text-center text-sm tabular-nums text-slate-300">{zoom}×</span>
+            <span className="w-12 text-center text-sm tabular-nums text-slate-300">{zoom}Ã—</span>
             <button
               onClick={() => changeZoom(zoomIndex + 1)}
               disabled={zoomIndex === ZOOM_LEVELS.length - 1}
@@ -251,7 +350,7 @@ export default function AutoScorePage() {
             className="mt-2 max-h-[70vh] overflow-auto rounded-xl border border-slate-700 bg-black"
           >
             <div ref={canvasRef} className="relative" style={{ width: `${zoom * 100}%` }}>
-              <img src={photo.url} alt="" className="block h-auto w-full select-none" draggable={false} />
+              <img ref={imgRef} src={photo.url} alt="" className="block h-auto w-full select-none" draggable={false} />
               <svg
                 ref={svgRef}
                 viewBox={`0 0 ${photo.width} ${photo.height}`}
@@ -261,6 +360,15 @@ export default function AutoScorePage() {
                 onPointerUp={() => setDrag(null)}
                 onPointerCancel={() => setDrag(null)}
               >
+                {crop && (crop.size < photo.width || crop.size < photo.height) && (
+                  // Shade what the model will never see: everything outside the centre square.
+                  <path
+                    d={`M0 0H${photo.width}V${photo.height}H0Z M${crop.x} ${crop.y}h${crop.size}v${crop.size}h${-crop.size}Z`}
+                    fillRule="evenodd"
+                    fill="rgb(0 0 0 / 0.5)"
+                    pointerEvents="none"
+                  />
+                )}
                 {overlay && (
                   <g fill="none" stroke="rgb(34 211 238 / 0.7)" strokeWidth={1.5 * unit} pointerEvents="none">
                     {overlay.rings.map((pts, i) => (
@@ -331,14 +439,14 @@ export default function AutoScorePage() {
                 <div key={i} className="rounded-lg bg-slate-800 px-2 py-2">
                   <div className="text-xs text-slate-400">{t("autoscore.dart", { n: i + 1 })}</div>
                   <div className="text-lg font-semibold tabular-nums text-white">
-                    {hits[i] ? displayLabel(hits[i], t) : "–"}
+                    {hits[i] ? displayLabel(hits[i], t) : "â€“"}
                   </div>
                   {hits[i] && <div className="text-xs tabular-nums text-slate-400">{hits[i].value}</div>}
                 </div>
               ))}
               <div className="rounded-lg bg-cyan-500/10 px-2 py-2">
                 <div className="text-xs text-cyan-300">{t("autoscore.total")}</div>
-                <div className="text-2xl font-bold tabular-nums text-cyan-200">{hits.length ? total : "–"}</div>
+                <div className="text-2xl font-bold tabular-nums text-cyan-200">{hits.length ? total : "â€“"}</div>
               </div>
             </div>
           </div>
@@ -349,7 +457,7 @@ export default function AutoScorePage() {
               disabled={calibration.length === 0}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
             >
-              ↶ {t("autoscore.undo")}
+              â†¶ {t("autoscore.undo")}
             </button>
             <button
               onClick={() => setDarts([])}
@@ -370,6 +478,59 @@ export default function AutoScorePage() {
             </button>
           </div>
         </>
+      )}
+
+      {canLabel && (
+        <section className="mt-6 rounded-xl border border-violet-500/30 bg-violet-500/5 p-4">
+          <h2 className="text-base font-semibold text-violet-200">{t("autoscore.label.title")}</h2>
+          <p className="mt-1 text-xs text-slate-400">{t("autoscore.label.explain")}</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              onClick={chooseFolder}
+              className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-700"
+            >
+              📁 {folder ? t("autoscore.label.folder", { name: folder.name }) : t("autoscore.label.chooseFolder")}
+            </button>
+            {photo && (
+              <span className="text-xs text-slate-400">
+                {photo.stem}
+                {queue.length > 1 && ` · ${t("autoscore.label.progress", { n: queueIndex + 1, total: queue.length })}`}
+              </span>
+            )}
+          </div>
+          {photo && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => void saveLabels()}
+                disabled={!canSave}
+                className="rounded-lg border border-violet-500/50 bg-violet-500/20 px-3 py-1.5 text-sm font-medium text-violet-100 transition hover:bg-violet-500/30 disabled:opacity-40"
+              >
+                💾 {hasNext ? t("autoscore.label.saveNext") : t("autoscore.label.save")}
+              </button>
+              {hasNext && (
+                <button
+                  onClick={() => void openFromQueue(queue, queueIndex + 1, true)}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-800"
+                >
+                  {t("autoscore.label.skip")} →
+                </button>
+              )}
+              <span className="text-xs text-slate-500">{t("autoscore.label.keys")}</span>
+            </div>
+          )}
+          {pointOutsideCrop && (
+            <p className="mt-2 text-xs text-red-300">{t("autoscore.label.outsideCrop")}</p>
+          )}
+          {status && (
+            <p
+              className={`mt-2 text-xs ${
+                status.kind === "error" ? "text-red-300" : status.kind === "ok" ? "text-emerald-300" : "text-amber-200"
+              }`}
+            >
+              {status.text}
+            </p>
+          )}
+        </section>
       )}
     </main>
   );
@@ -420,7 +581,7 @@ function Handle({
       {/* Larger invisible target so a finger can grab it. */}
       <circle cx={p.x} cy={p.y} r={hitR} fill="transparent" />
       <circle cx={p.x} cy={p.y} r={r} fill="none" stroke={colour} strokeWidth={stroke} />
-      {/* Crosshair — the exact point is its centre, not the label. */}
+      {/* Crosshair â€” the exact point is its centre, not the label. */}
       <line x1={p.x - r} y1={p.y} x2={p.x + r} y2={p.y} stroke={colour} strokeWidth={stroke / 2} />
       <line x1={p.x} y1={p.y - r} x2={p.x} y2={p.y + r} stroke={colour} strokeWidth={stroke / 2} />
       <text

@@ -280,6 +280,23 @@
         "miss": "Miss",
         "undo": "Undo last point",
         "clearDarts": "Clear darts",
-        "recalibrate": "Redo board points"
+        "recalibrate": "Redo board points",
+        "label": {
+            "title": "Training labels",
+            "explain": "Saves the centre square of the photo (the part that isn't shaded) plus a label file with the board points and dart tips, into the folder you choose. Pick several photos at once to work through them; photos that already have labels are skipped.",
+            "chooseFolder": "Choose dataset folder",
+            "folder": "Folder: {name}",
+            "progress": "{n} of {total}",
+            "save": "Save labels",
+            "saveNext": "Save labels & next",
+            "skip": "Skip",
+            "keys": "Enter saves · Backspace undoes",
+            "saved": "Saved {name} ({n} darts).",
+            "batchDone": "All photos in this batch are labelled.",
+            "carriedOver": "Board points kept from the last photo. Check the drawn board and drag a point if it's off.",
+            "outsideCrop": "A point is in the shaded area. The model only sees the centre square, so this photo can't be labelled. Skip it.",
+            "loadFailed": "Couldn't open {name}.",
+            "saveFailed": "Saving failed: {error}"
+        }
     }
 }
