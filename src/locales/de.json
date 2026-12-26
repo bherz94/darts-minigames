@@ -23,6 +23,11 @@
         "dartcounter": {
             "title": "Darts-Zähler",
             "description": "Verfolge 301- oder 501-Punkte für 2–6 Spieler"
+        },
+        "autoscore": {
+            "title": "Auto-Scoring",
+            "badge": "Beta",
+            "description": "Darts per Foto der Scheibe auswerten und Trainingsfotos labeln"
         }
     },
     "counter": {
@@ -272,7 +277,7 @@
         "invalidCalibration": "Diese vier Punkte ergeben keine Scheibe. Zieh sie an die richtige Stelle oder setze die Scheibenpunkte neu.",
         "tapDart": "Tippe auf die Spitze von Dart {n}, dort wo er in der Scheibe steckt.",
         "done": "Alle drei Darts gesetzt. Zieh einen Punkt, um ihn zu korrigieren.",
-        "dragHint": "Punkt ziehen, um ihn zu verschieben",
+        "dragHint": "Tippen zum Setzen · Punkt ziehen zum Anpassen",
         "zoomIn": "Hineinzoomen",
         "zoomOut": "Herauszoomen",
         "dart": "Dart {n}",
@@ -297,6 +302,11 @@
             "outsideCrop": "Ein Punkt liegt im abgedunkelten Bereich. Das Modell sieht nur das mittlere Quadrat, daher kann dieses Foto nicht gelabelt werden. Überspring es.",
             "loadFailed": "{name} konnte nicht geöffnet werden.",
             "saveFailed": "Speichern fehlgeschlagen: {error}"
-        }
+        },
+        "tapBull": "Tippe genau in die Mitte des Bulls. Damit liegt die Scheibenmitte fest.",
+        "refine": "Drahtpunkte",
+        "refineDone": "Fertig",
+        "refineHint": "Tippe dort, wo ein Draht auf den äußeren Rand des Doppelrings trifft (die gestrichelten Kreise). Jeder weitere Punkt macht die Anpassung genauer. Tippe auf Fertig, wenn die eingezeichnete Scheibe auf den Drähten liegt.",
+        "fitQuality": "Scheibenanpassung: ±{mm} mm über {n} Punkte."
     }
 }

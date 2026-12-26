@@ -23,6 +23,11 @@
         "dartcounter": {
             "title": "Dart Counter",
             "description": "Track 301 or 501 scores for 2–6 players"
+        },
+        "autoscore": {
+            "title": "Auto-score",
+            "badge": "Beta",
+            "description": "Score darts from a photo of the board and label training photos"
         }
     },
     "counter": {
@@ -272,7 +277,7 @@
         "invalidCalibration": "These four points don't make a board. Drag them into place or redo the board points.",
         "tapDart": "Tap the tip of dart {n}, where it enters the board.",
         "done": "All three darts placed. Drag any point to correct it.",
-        "dragHint": "Drag a point to move it",
+        "dragHint": "Tap to place · drag a point to adjust it",
         "zoomIn": "Zoom in",
         "zoomOut": "Zoom out",
         "dart": "Dart {n}",
@@ -297,6 +302,11 @@
             "outsideCrop": "A point is in the shaded area. The model only sees the centre square, so this photo can't be labelled. Skip it.",
             "loadFailed": "Couldn't open {name}.",
             "saveFailed": "Saving failed: {error}"
-        }
+        },
+        "tapBull": "Tap the exact centre of the bull. It pins down the middle of the board.",
+        "refine": "Wire points",
+        "refineDone": "Done",
+        "refineHint": "Tap where a wire meets the outer edge of the double ring (the dashed circles). Each extra point tightens the fit. Tap Done when the drawn board sits on the wires.",
+        "fitQuality": "Board fit: ±{mm} mm across {n} points."
     }
 }

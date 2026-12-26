@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  BULL_CENTRE,
+  crossingPoint,
+  fitBoard,
+  nearestCrossing,
   BOARD_RADII as R,
   REFERENCE_POINTS,
   SECTOR_ORDER,
@@ -123,5 +127,78 @@ describe("createBoardMapper", () => {
     expect(() => createBoardMapper(collinear)).toThrow();
     const repeated = [taps[0], taps[0], taps[2], taps[3]];
     expect(() => createBoardMapper(repeated)).toThrow();
+  });
+});
+
+describe("fitBoard", () => {
+  /** Deterministic noise so the test never flakes. */
+  function noise(seed: number) {
+    let s = seed;
+    return () => {
+      s = (s * 1664525 + 1013904223) % 4294967296;
+      return (s / 4294967296) * 2 - 1;
+    };
+  }
+
+  /** Worst scoring-relevant error (mm) of a fit, over points spread across the board. */
+  function worstErrorMm(fit: ReturnType<typeof fitBoard>) {
+    let worst = 0;
+    for (let deg = 0; deg < 360; deg += 15)
+      for (const r of [0, 50, 103, 140, 166]) {
+        const truth = boardPointAt(r, deg);
+        const p = fit.toBoard(camera(truth));
+        worst = Math.max(worst, Math.hypot(p.x - truth.x, p.y - truth.y));
+      }
+    return worst;
+  }
+
+  it("treats crossings 0, 5, 10 and 15 as the reference points", () => {
+    [0, 5, 10, 15].forEach((k, i) => {
+      expect(crossingPoint(k).x).toBeCloseTo(REFERENCE_POINTS[i].x, 9);
+      expect(crossingPoint(k).y).toBeCloseTo(REFERENCE_POINTS[i].y, 9);
+    });
+  });
+
+  it("fits exact taps exactly, with any number of points", () => {
+    const pairs = [...Array.from({ length: 20 }, (_, k) => crossingPoint(k)), BULL_CENTRE].map((board) => ({
+      image: camera(board),
+      board,
+    }));
+    const fit = fitBoard(pairs);
+    expect(fit.rmsMm).toBeLessThan(1e-6);
+    expect(worstErrorMm(fit)).toBeLessThan(1e-6);
+    expect(fitBoard(pairs.slice(0, 4)).rmsMm).toBeNull();
+  });
+
+  it("averages out tap errors when given more points", () => {
+    // Taps off by up to ±4 px (about ±0.65 mm at this camera's scale) in each direction.
+    const rand = noise(42);
+    const tap = (board: { x: number; y: number }) => {
+      const p = camera(board);
+      return { image: { x: p.x + 4 * rand(), y: p.y + 4 * rand() }, board };
+    };
+    const base = REFERENCE_POINTS.map(tap);
+    const all = [...base, tap(BULL_CENTRE), ...[1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19].map((k) => tap(crossingPoint(k)))];
+    const fourOnly = worstErrorMm(fitBoard(base));
+    const refined = fitBoard(all);
+    expect(worstErrorMm(refined)).toBeLessThan(fourOnly / 2);
+    expect(refined.rmsMm).toBeGreaterThan(0);
+    expect(refined.rmsMm).toBeLessThan(1);
+  });
+});
+
+describe("nearestCrossing", () => {
+  const toImage = createImageMapper(REFERENCE_POINTS.map(camera));
+
+  it("finds the crossing a tap is near", () => {
+    for (const k of [0, 3, 7, 12, 19]) {
+      const p = camera(boardPointAt(R.doubleOut - 2, k * 18 - 9 + 2));
+      expect(nearestCrossing(p, toImage)).toBe(k);
+    }
+  });
+
+  it("refuses a tap halfway between two crossings or far away", () => {
+    expect(nearestCrossing(camera(boardPointAt(R.doubleOut, 0)), toImage)).toBeNull();
+    expect(nearestCrossing(camera(BULL_CENTRE), toImage)).toBeNull();
   });
 });

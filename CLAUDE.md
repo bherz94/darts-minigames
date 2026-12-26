@@ -207,6 +207,10 @@ The voice lines are English only; they are not part of the i18n system.
 
 Camera scoring as a second way to enter a visit. The plan lives in a separate build guide; step 2 (the photo test page) is in. The board is calibrated from four points on the **outer edge of the double ring**, on the wires 5|20, 13|6, 17|3, 8|11, in that order (`REFERENCE_POINTS`). Board coordinates are mm from the bull centre with y pointing **down**, like the image. `AutoScorePage` keeps every point in the photo's natural pixel coordinates so they stay valid at any zoom and can be exported as training labels later. Its instructions sit *below* the photo on purpose: anything above it that changes height moves the photo under the finger between taps.
 
+The fit (`fitBoard`) is a Hartley-normalised least-squares homography over the four base taps, the bull centre and any extra wire crossings (`crossingPoint(k)`, matched by `nearestCrossing`), so single tap errors average out. Saved labels use the *fitted* board points, never the raw taps. Training images are the photo's **centre square** (`centreSquare` in `labels.ts`), not a crop around the board: once the model finds the board points itself, the app cannot know them before running it, so the crop must be one it can make blind.
+
+Gestures: a tap places a point on release; a slide on empty photo scrolls natively; a slide on a point drags it with a magnifier. Grab areas are HTML divs over the SVG, not SVG shapes — Chrome ignores `touch-action` on elements inside an `<svg>`, so an SVG grab area lets the browser turn a drag into a scroll (`pointercancel`) a few moves in.
+
 ### Localization
 
 Translation files at `src/locales/en.json` and `src/locales/de.json`. Translations support template interpolation with single curly braces (e.g. `{playerName}`). Language state lives in `TranslationProvider` (context). All components call `useTranslation()` to get the `t()` function.

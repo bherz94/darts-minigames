@@ -32,6 +32,20 @@ export default function HomePage() {
             {t("home.dartcounter.description")}
           </p>
         </button>
+        <button
+          onClick={() => { window.location.hash = "/autoscore"; }}
+          className="rounded-2xl border border-slate-700 bg-slate-900 p-6 text-left transition hover:border-slate-500 hover:bg-slate-800"
+        >
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+            {t("home.autoscore.title")}
+            <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
+              {t("home.autoscore.badge")}
+            </span>
+          </h2>
+          <p className="mt-1 text-sm text-slate-400">
+            {t("home.autoscore.description")}
+          </p>
+        </button>
       </div>
     </main>
   );
