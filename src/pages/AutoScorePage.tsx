@@ -1,0 +1,441 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "../hooks/useTranslation";
+import {
+  BOARD_RADII,
+  SECTOR_ORDER,
+  boardPointAt,
+  createBoardMapper,
+  createImageMapper,
+  scoreBoardPoint,
+  type DartHit,
+  type Point,
+} from "../autoscore/boardGeometry";
+
+/**
+ * Photo test page for auto-scoring: load a photo, tap the four calibration
+ * points and up to three dart tips, and read off the score. All points are
+ * kept in the photo's own pixel coordinates (naturalWidth × naturalHeight),
+ * so they stay valid at any zoom and can later double as training labels.
+ */
+
+type Photo = { url: string; width: number; height: number };
+type DragTarget = { kind: "calibration" | "dart"; index: number };
+
+const CALIBRATION_STEPS = [
+  { between: "5 / 20", position: "top" },
+  { between: "13 / 6", position: "right" },
+  { between: "17 / 3", position: "bottom" },
+  { between: "8 / 11", position: "left" },
+] as const;
+
+const ZOOM_LEVELS = [1, 1.5, 2, 3, 4, 6];
+const MAX_DARTS = 3;
+
+/** Board outline drawn over the photo once it is calibrated. */
+const RING_RADII = [
+  BOARD_RADII.bull,
+  BOARD_RADII.outerBull,
+  BOARD_RADII.tripleIn,
+  BOARD_RADII.tripleOut,
+  BOARD_RADII.doubleIn,
+  BOARD_RADII.doubleOut,
+];
+
+export default function AutoScorePage() {
+  const { t } = useTranslation();
+  const [photo, setPhoto] = useState<Photo | null>(null);
+  const [calibration, setCalibration] = useState<Point[]>([]);
+  const [darts, setDarts] = useState<Point[]>([]);
+  const [zoomIndex, setZoomIndex] = useState(0);
+  const [drag, setDrag] = useState<DragTarget | null>(null);
+  const [renderedWidth, setRenderedWidth] = useState(1);
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const urlRef = useRef<string | null>(null);
+  // Scroll centre (as a fraction of the content) to restore after a zoom change.
+  const pendingCentre = useRef<{ x: number; y: number } | null>(null);
+
+  const zoom = ZOOM_LEVELS[zoomIndex];
+
+  // Revoke the last object URL when the page goes away.
+  useEffect(() => () => {
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+  }, []);
+
+  // Track the photo's on-screen width so handles keep a constant screen size.
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(([entry]) => setRenderedWidth(entry.contentRect.width || 1));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [photo]);
+
+  useLayoutEffect(() => {
+    const vp = viewportRef.current;
+    const centre = pendingCentre.current;
+    if (!vp || !centre) return;
+    vp.scrollLeft = centre.x * vp.scrollWidth - vp.clientWidth / 2;
+    vp.scrollTop = centre.y * vp.scrollHeight - vp.clientHeight / 2;
+    pendingCentre.current = null;
+  }, [zoomIndex]);
+
+  const mappers = useMemo(() => {
+    if (calibration.length !== 4) return null;
+    try {
+      return { toBoard: createBoardMapper(calibration), toImage: createImageMapper(calibration) };
+    } catch {
+      return "invalid" as const;
+    }
+  }, [calibration]);
+
+  const hits: DartHit[] = useMemo(() => {
+    if (!mappers || mappers === "invalid") return [];
+    return darts.map((p) => scoreBoardPoint(mappers.toBoard(p)));
+  }, [mappers, darts]);
+
+  // Board wireframe in image pixels — rings as sampled polylines, wires as lines.
+  const overlay = useMemo(() => {
+    if (!mappers || mappers === "invalid") return null;
+    const { toImage } = mappers;
+    const rings = RING_RADII.map((r) =>
+      Array.from({ length: 121 }, (_, i) => toImage(boardPointAt(r, i * 3)))
+        .map((p) => `${p.x},${p.y}`)
+        .join(" "),
+    );
+    const wires = SECTOR_ORDER.map((_, i) => ({
+      from: toImage(boardPointAt(BOARD_RADII.outerBull, i * 18 - 9)),
+      to: toImage(boardPointAt(BOARD_RADII.doubleOut, i * 18 - 9)),
+    }));
+    const numbers = SECTOR_ORDER.map((n, i) => ({ n, at: toImage(boardPointAt(BOARD_RADII.doubleOut + 22, i * 18)) }));
+    return { rings, wires, numbers };
+  }, [mappers]);
+
+  // One screen pixel, in image pixels.
+  const unit = photo ? photo.width / renderedWidth : 1;
+
+  function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+      urlRef.current = url;
+      setPhoto({ url, width: img.naturalWidth, height: img.naturalHeight });
+      setCalibration([]);
+      setDarts([]);
+      setZoomIndex(0);
+    };
+    img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  }
+
+  function toImagePoint(clientX: number, clientY: number): Point | null {
+    const svg = svgRef.current;
+    const ctm = svg?.getScreenCTM();
+    if (!svg || !ctm || !photo) return null;
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const { x, y } = pt.matrixTransform(ctm.inverse());
+    return { x: Math.min(Math.max(x, 0), photo.width), y: Math.min(Math.max(y, 0), photo.height) };
+  }
+
+  function handleTap(e: React.MouseEvent<SVGSVGElement>) {
+    const p = toImagePoint(e.clientX, e.clientY);
+    if (!p) return;
+    if (calibration.length < 4) setCalibration((c) => [...c, p]);
+    else if (darts.length < MAX_DARTS && mappers !== "invalid") setDarts((d) => [...d, p]);
+  }
+
+  function startDrag(e: React.PointerEvent<SVGElement>, target: DragTarget) {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag(target);
+  }
+
+  function handlePointerMove(e: React.PointerEvent<SVGSVGElement>) {
+    if (!drag) return;
+    const p = toImagePoint(e.clientX, e.clientY);
+    if (!p) return;
+    const update = (list: Point[]) => list.map((q, i) => (i === drag.index ? p : q));
+    if (drag.kind === "calibration") setCalibration(update);
+    else setDarts(update);
+  }
+
+  function changeZoom(next: number) {
+    const vp = viewportRef.current;
+    if (vp) {
+      pendingCentre.current = {
+        x: (vp.scrollLeft + vp.clientWidth / 2) / vp.scrollWidth,
+        y: (vp.scrollTop + vp.clientHeight / 2) / vp.scrollHeight,
+      };
+    }
+    setZoomIndex(Math.min(Math.max(next, 0), ZOOM_LEVELS.length - 1));
+  }
+
+  function undo() {
+    if (darts.length > 0) setDarts((d) => d.slice(0, -1));
+    else setCalibration((c) => c.slice(0, -1));
+  }
+
+  function instruction(): string {
+    if (!photo) return t("autoscore.noPhoto");
+    if (calibration.length < 4) {
+      const step = CALIBRATION_STEPS[calibration.length];
+      return t("autoscore.tapCalibration", {
+        n: calibration.length + 1,
+        between: step.between,
+        position: t(`autoscore.positions.${step.position}`),
+      });
+    }
+    if (mappers === "invalid") return t("autoscore.invalidCalibration");
+    if (darts.length < MAX_DARTS) return t("autoscore.tapDart", { n: darts.length + 1 });
+    return t("autoscore.done");
+  }
+
+  const total = hits.reduce((sum, h) => sum + h.value, 0);
+  const handleR = 9 * unit;
+  const hitR = 22 * unit;
+  const stroke = 2 * unit;
+
+  return (
+    <main className="mx-auto max-w-3xl px-4 py-6">
+      <h1 className="text-2xl font-bold tracking-tight">{t("autoscore.title")}</h1>
+      <p className="mt-1 text-sm text-slate-400">{t("autoscore.subtitle")}</p>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-sm font-medium text-cyan-300 transition hover:bg-cyan-500/20">
+          📷 {t("autoscore.takePhoto")}
+          <input type="file" accept="image/*" capture="environment" onChange={handleFile} className="hidden" />
+        </label>
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-sm font-medium text-slate-200 transition hover:bg-slate-700">
+          🖼️ {t("autoscore.choosePhoto")}
+          <input type="file" accept="image/*" onChange={handleFile} className="hidden" />
+        </label>
+      </div>
+
+      {/* Instructions sit BELOW the photo: their height changes between steps,
+          and anything above the photo that resizes would move it under the finger. */}
+      {!photo && <InstructionBox text={instruction()} />}
+
+      {photo && (
+        <>
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              onClick={() => changeZoom(zoomIndex - 1)}
+              disabled={zoomIndex === 0}
+              className="h-9 w-9 rounded-lg border border-slate-700 bg-slate-900 text-lg text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
+              aria-label={t("autoscore.zoomOut")}
+            >
+              −
+            </button>
+            <span className="w-12 text-center text-sm tabular-nums text-slate-300">{zoom}×</span>
+            <button
+              onClick={() => changeZoom(zoomIndex + 1)}
+              disabled={zoomIndex === ZOOM_LEVELS.length - 1}
+              className="h-9 w-9 rounded-lg border border-slate-700 bg-slate-900 text-lg text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
+              aria-label={t("autoscore.zoomIn")}
+            >
+              +
+            </button>
+            <span className="ml-auto text-xs text-slate-500">{t("autoscore.dragHint")}</span>
+          </div>
+
+          <div
+            ref={viewportRef}
+            className="mt-2 max-h-[70vh] overflow-auto rounded-xl border border-slate-700 bg-black"
+          >
+            <div ref={canvasRef} className="relative" style={{ width: `${zoom * 100}%` }}>
+              <img src={photo.url} alt="" className="block h-auto w-full select-none" draggable={false} />
+              <svg
+                ref={svgRef}
+                viewBox={`0 0 ${photo.width} ${photo.height}`}
+                className="absolute inset-0 h-full w-full"
+                onClick={handleTap}
+                onPointerMove={handlePointerMove}
+                onPointerUp={() => setDrag(null)}
+                onPointerCancel={() => setDrag(null)}
+              >
+                {overlay && (
+                  <g fill="none" stroke="rgb(34 211 238 / 0.7)" strokeWidth={1.5 * unit} pointerEvents="none">
+                    {overlay.rings.map((pts, i) => (
+                      <polyline key={i} points={pts} />
+                    ))}
+                    {overlay.wires.map((w, i) => (
+                      <line key={i} x1={w.from.x} y1={w.from.y} x2={w.to.x} y2={w.to.y} />
+                    ))}
+                    {overlay.numbers.map(({ n, at }) => (
+                      <text
+                        key={n}
+                        x={at.x}
+                        y={at.y}
+                        fill="rgb(34 211 238)"
+                        stroke="black"
+                        strokeWidth={3 * unit}
+                        paintOrder="stroke"
+                        fontSize={13 * unit}
+                        fontWeight={700}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                      >
+                        {n}
+                      </text>
+                    ))}
+                  </g>
+                )}
+
+                {calibration.map((p, i) => (
+                  <Handle
+                    key={`c${i}`}
+                    p={p}
+                    label={String(i + 1)}
+                    colour="rgb(250 204 21)"
+                    r={handleR}
+                    hitR={hitR}
+                    stroke={stroke}
+                    unit={unit}
+                    onPointerDown={(e) => startDrag(e, { kind: "calibration", index: i })}
+                  />
+                ))}
+                {darts.map((p, i) => (
+                  <Handle
+                    key={`d${i}`}
+                    p={p}
+                    label={hits[i] ? displayLabel(hits[i], t) : String(i + 1)}
+                    colour="rgb(244 63 94)"
+                    r={handleR}
+                    hitR={hitR}
+                    stroke={stroke}
+                    unit={unit}
+                    onPointerDown={(e) => startDrag(e, { kind: "dart", index: i })}
+                  />
+                ))}
+              </svg>
+            </div>
+          </div>
+
+          <InstructionBox
+            text={instruction()}
+            hint={calibration.length < 4 ? t("autoscore.calibrateHint") : undefined}
+            error={mappers === "invalid"}
+          />
+
+          <div className="mt-3 rounded-xl border border-slate-700 bg-slate-900 p-4">
+            <div className="grid grid-cols-4 gap-2 text-center">
+              {Array.from({ length: MAX_DARTS }, (_, i) => (
+                <div key={i} className="rounded-lg bg-slate-800 px-2 py-2">
+                  <div className="text-xs text-slate-400">{t("autoscore.dart", { n: i + 1 })}</div>
+                  <div className="text-lg font-semibold tabular-nums text-white">
+                    {hits[i] ? displayLabel(hits[i], t) : "–"}
+                  </div>
+                  {hits[i] && <div className="text-xs tabular-nums text-slate-400">{hits[i].value}</div>}
+                </div>
+              ))}
+              <div className="rounded-lg bg-cyan-500/10 px-2 py-2">
+                <div className="text-xs text-cyan-300">{t("autoscore.total")}</div>
+                <div className="text-2xl font-bold tabular-nums text-cyan-200">{hits.length ? total : "–"}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              onClick={undo}
+              disabled={calibration.length === 0}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
+            >
+              ↶ {t("autoscore.undo")}
+            </button>
+            <button
+              onClick={() => setDarts([])}
+              disabled={darts.length === 0}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
+            >
+              {t("autoscore.clearDarts")}
+            </button>
+            <button
+              onClick={() => {
+                setCalibration([]);
+                setDarts([]);
+              }}
+              disabled={calibration.length === 0}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
+            >
+              {t("autoscore.recalibrate")}
+            </button>
+          </div>
+        </>
+      )}
+    </main>
+  );
+}
+
+function InstructionBox({ text, hint, error }: { text: string; hint?: string; error?: boolean }) {
+  return (
+    <div
+      className={`mt-3 rounded-xl border px-3 py-2 text-sm ${
+        error ? "border-red-500/40 bg-red-500/10 text-red-300" : "border-slate-700 bg-slate-900 text-slate-200"
+      }`}
+    >
+      {text}
+      {hint && <span className="mt-1 block text-xs text-slate-400">{hint}</span>}
+    </div>
+  );
+}
+
+function displayLabel(hit: DartHit, t: (key: string) => string): string {
+  return hit.label === "Miss" ? t("autoscore.miss") : hit.label;
+}
+
+function Handle({
+  p,
+  label,
+  colour,
+  r,
+  hitR,
+  stroke,
+  unit,
+  onPointerDown,
+}: {
+  p: Point;
+  label: string;
+  colour: string;
+  r: number;
+  hitR: number;
+  stroke: number;
+  unit: number;
+  onPointerDown: (e: React.PointerEvent<SVGElement>) => void;
+}) {
+  return (
+    <g
+      onPointerDown={onPointerDown}
+      onClick={(e) => e.stopPropagation()}
+      style={{ touchAction: "none", cursor: "grab" }}
+    >
+      {/* Larger invisible target so a finger can grab it. */}
+      <circle cx={p.x} cy={p.y} r={hitR} fill="transparent" />
+      <circle cx={p.x} cy={p.y} r={r} fill="none" stroke={colour} strokeWidth={stroke} />
+      {/* Crosshair — the exact point is its centre, not the label. */}
+      <line x1={p.x - r} y1={p.y} x2={p.x + r} y2={p.y} stroke={colour} strokeWidth={stroke / 2} />
+      <line x1={p.x} y1={p.y - r} x2={p.x} y2={p.y + r} stroke={colour} strokeWidth={stroke / 2} />
+      <text
+        x={p.x + r + 4 * unit}
+        y={p.y - r - 4 * unit}
+        fill={colour}
+        stroke="black"
+        strokeWidth={3 * unit}
+        paintOrder="stroke"
+        fontSize={14 * unit}
+        fontWeight={700}
+        pointerEvents="none"
+      >
+        {label}
+      </text>
+    </g>
+  );
+}

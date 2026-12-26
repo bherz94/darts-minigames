@@ -254,5 +254,32 @@
         "unclaimNumber": "Nummer freigeben",
         "cancel": "Abbrechen",
         "confirmResetMatch": "Ja, Match zurücksetzen"
+    },
+    "autoscore": {
+        "title": "Auto-Scoring-Test",
+        "subtitle": "Ein Foto der Scheibe auswerten: Scheibe und Dartspitzen antippen.",
+        "takePhoto": "Foto aufnehmen",
+        "choosePhoto": "Foto wählen",
+        "noPhoto": "Nimm ein Foto auf oder wähle eines, auf dem die ganze Scheibe zu sehen ist.",
+        "tapCalibration": "Scheibenpunkt {n} von 4: zwischen {between} tippen ({position}).",
+        "calibrateHint": "Tippe auf den äußeren Rand des Doppelrings, genau auf den Draht zwischen den beiden Zahlen. Zum genauen Tippen hineinzoomen.",
+        "positions": {
+            "top": "oben",
+            "right": "rechts",
+            "bottom": "unten",
+            "left": "links"
+        },
+        "invalidCalibration": "Diese vier Punkte ergeben keine Scheibe. Zieh sie an die richtige Stelle oder setze die Scheibenpunkte neu.",
+        "tapDart": "Tippe auf die Spitze von Dart {n}, dort wo er in der Scheibe steckt.",
+        "done": "Alle drei Darts gesetzt. Zieh einen Punkt, um ihn zu korrigieren.",
+        "dragHint": "Punkt ziehen, um ihn zu verschieben",
+        "zoomIn": "Hineinzoomen",
+        "zoomOut": "Herauszoomen",
+        "dart": "Dart {n}",
+        "total": "Summe",
+        "miss": "Daneben",
+        "undo": "Letzten Punkt zurücknehmen",
+        "clearDarts": "Darts löschen",
+        "recalibrate": "Scheibenpunkte neu setzen"
     }
 }

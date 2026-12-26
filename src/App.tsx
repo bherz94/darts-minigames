@@ -5,13 +5,15 @@ import HomePage from "./components/HomePage";
 import TicTacToePage from "./pages/TicTacToePage";
 import DartCounterPage from "./pages/DartCounterPage";
 import DartHistoryPage from "./pages/DartHistoryPage";
+import AutoScorePage from "./pages/AutoScorePage";
 
-type Page = "home" | "tictactoe" | "dartcounter" | "darthistory";
+type Page = "home" | "tictactoe" | "dartcounter" | "darthistory" | "autoscore";
 
 function parseHash(hash: string): Page {
   if (hash === "#/tictactoe") return "tictactoe";
   if (hash === "#/dartcounter") return "dartcounter";
   if (hash === "#/dartcounter/history") return "darthistory";
+  if (hash === "#/autoscore") return "autoscore";
   return "home";
 }
 
@@ -35,6 +37,7 @@ export default function App() {
         {currentPage === "tictactoe" && <TicTacToePage />}
         {currentPage === "dartcounter" && <DartCounterPage />}
         {currentPage === "darthistory" && <DartHistoryPage />}
+        {currentPage === "autoscore" && <AutoScorePage />}
       </Layout>
     </TranslationProvider>
   );

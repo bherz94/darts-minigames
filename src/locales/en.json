@@ -254,5 +254,32 @@
         "unclaimNumber": "Unclaim number",
         "cancel": "Cancel",
         "confirmResetMatch": "Yes, reset match"
+    },
+    "autoscore": {
+        "title": "Auto-score test",
+        "subtitle": "Score a photo of the board by tapping the board and the dart tips.",
+        "takePhoto": "Take photo",
+        "choosePhoto": "Choose photo",
+        "noPhoto": "Take or choose a photo with the whole board in view.",
+        "tapCalibration": "Board point {n} of 4: tap between {between} ({position}).",
+        "calibrateHint": "Tap the outer edge of the double ring, right on the wire between the two numbers. Zoom in to be precise.",
+        "positions": {
+            "top": "top",
+            "right": "right",
+            "bottom": "bottom",
+            "left": "left"
+        },
+        "invalidCalibration": "These four points don't make a board. Drag them into place or redo the board points.",
+        "tapDart": "Tap the tip of dart {n}, where it enters the board.",
+        "done": "All three darts placed. Drag any point to correct it.",
+        "dragHint": "Drag a point to move it",
+        "zoomIn": "Zoom in",
+        "zoomOut": "Zoom out",
+        "dart": "Dart {n}",
+        "total": "Total",
+        "miss": "Miss",
+        "undo": "Undo last point",
+        "clearDarts": "Clear darts",
+        "recalibrate": "Redo board points"
     }
 }

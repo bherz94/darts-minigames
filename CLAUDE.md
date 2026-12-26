@@ -13,6 +13,8 @@ npm test          # Vitest, single run (picks up **/*.test.ts)
 npm run test:watch # Vitest in watch mode
 ```
 
+Testing on a phone: use `npm run build` then `npx vite preview --host --base /darts-minigames/`, not the dev server. The base path is only applied for `build`, so plain `npm run preview` serves a blank page (every asset 404s). And the dev server reloads the page whenever its websocket drops — which happens every time Android backgrounds Chrome to open the camera — so a photo taken through `capture="environment"` is lost on the way back.
+
 ## Architecture
 
 **Stack:** React 19, TypeScript 6, Vite 7, Tailwind CSS 4 (via `@tailwindcss/vite` plugin)
@@ -24,6 +26,9 @@ npm run test:watch # Vitest in watch mode
 ```
 src/
   vite-env.d.ts       # /// <reference types="vite/client" /> — required for CSS imports
+  autoscore/
+    boardGeometry.ts  # photo → board mm homography from 4 tapped points (createBoardMapper / createImageMapper) + scoreBoardPoint
+    boardGeometry.test.ts # Vitest: every sector × ring, edges, bulls, round trip through an angled camera
   utils/
     idb.ts            # tiny promise wrapper over IndexedDB (avatars + match archive), never throws
     caller.ts         # darts caller audio playback — plays static MP3s from public/audio/caller, serialised queue, mute/unlock
@@ -57,6 +62,7 @@ src/
     TicTacToePage.tsx   # full tic-tac-toe game page (all game state + handlers)
     DartCounterPage.tsx # dart counter page (301/501, 2-6 players)
     DartHistoryPage.tsx # archive of finished matches — per-player aggregates + per-match tables
+    AutoScorePage.tsx   # #/autoscore photo test page (not linked from home) — tap 4 board points + up to 3 tips, see the score
   App.tsx               # root: TranslationProvider, Layout, page routing via currentPage state
   locales/
     en.json
@@ -196,6 +202,10 @@ The winning visit plays the game shot **alone** — no score clip in front of it
 - `vite.config.js` deliberately keeps MP3s out of the PWA precache (they would be a ~3 MB first-load cost) and caches them on use via `runtimeCaching` instead.
 
 The voice lines are English only; they are not part of the i18n system.
+
+### Auto-scoring (in progress, `autoscore` branch)
+
+Camera scoring as a second way to enter a visit. The plan lives in a separate build guide; step 2 (the photo test page) is in. The board is calibrated from four points on the **outer edge of the double ring**, on the wires 5|20, 13|6, 17|3, 8|11, in that order (`REFERENCE_POINTS`). Board coordinates are mm from the bull centre with y pointing **down**, like the image. `AutoScorePage` keeps every point in the photo's natural pixel coordinates so they stay valid at any zoom and can be exported as training labels later. Its instructions sit *below* the photo on purpose: anything above it that changes height moves the photo under the finger between taps.
 
 ### Localization
 
