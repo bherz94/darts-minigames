@@ -54,6 +54,26 @@ export function toYoloLabels(crop: Crop, boardPoints: Point[], tips: Point[]): s
     .concat("\n");
 }
 
+/**
+ * Reads labels written by `toYoloLabels` back into photo pixel coordinates, so a
+ * saved photo can be opened again and corrected. `boardPoints` is null unless all
+ * four board classes are present exactly once.
+ */
+export function parseYoloLabels(text: string, crop: Crop): { boardPoints: Point[] | null; tips: Point[] } {
+  const board = new Map<number, Point[]>();
+  const tips: Point[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const parts = line.trim().split(/\s+/).map(Number);
+    if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) continue;
+    const [cls, cx, cy] = parts;
+    const p = { x: crop.x + cx * crop.size, y: crop.y + cy * crop.size };
+    if (cls === TIP_CLASS) tips.push(p);
+    else board.set(cls, [...(board.get(cls) ?? []), p]);
+  }
+  const complete = BOARD_POINT_CLASSES.every((c) => board.get(c)?.length === 1);
+  return { boardPoints: complete ? BOARD_POINT_CLASSES.map((c) => board.get(c)![0]) : null, tips };
+}
+
 /** A file name stem safe for any file system: the photo's own name without its extension. */
 export function sampleStem(fileName: string): string {
   const stem = fileName.replace(/\.[^.]*$/, "").replace(/[^A-Za-z0-9._-]+/g, "_");

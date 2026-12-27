@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { centreSquare, isInsideCrop, sampleStem, toYoloLabels } from "./labels";
+import { centreSquare, isInsideCrop, parseYoloLabels, sampleStem, toYoloLabels } from "./labels";
+import { BULL_CENTRE, REFERENCE_POINTS, createImageMapper, fitBoard } from "./boardGeometry";
 
 describe("centreSquare", () => {
   it("centres the largest square in landscape and portrait photos", () => {
@@ -42,6 +43,43 @@ describe("toYoloLabels", () => {
     expect(() => toYoloLabels(crop, board.slice(0, 3), [])).toThrow();
     expect(isInsideCrop({ x: 3500, y: 3000 }, crop)).toBe(true);
     expect(isInsideCrop({ x: 3501, y: 10 }, crop)).toBe(false);
+  });
+});
+
+describe("parseYoloLabels", () => {
+  const crop = centreSquare(4032, 3024);
+
+  it("reads saved labels back to the same photo points, and rebuilds the same board", () => {
+    // A fit over slightly noisy taps plus the bull, as the page makes it.
+    const truth = createImageMapper([
+      { x: 2010, y: 420 },
+      { x: 2990, y: 1530 },
+      { x: 2000, y: 2620 },
+      { x: 1040, y: 1500 },
+    ]);
+    const fit = fitBoard([
+      ...REFERENCE_POINTS.map((b, i) => ({ board: b, image: { x: truth(b).x + (i % 2 ? 3 : -2), y: truth(b).y + 1 } })),
+      { board: BULL_CENTRE, image: truth(BULL_CENTRE) },
+    ]);
+    const boardPoints = REFERENCE_POINTS.map(fit.toImage);
+    const tips = [{ x: 2100, y: 900 }, { x: 1700, y: 1450 }];
+
+    const back = parseYoloLabels(toYoloLabels(crop, boardPoints, tips), crop);
+    back.boardPoints!.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(boardPoints[i].x, 1);
+      expect(p.y).toBeCloseTo(boardPoints[i].y, 1);
+    });
+    back.tips.forEach((p, i) => expect(Math.hypot(p.x - tips[i].x, p.y - tips[i].y)).toBeLessThan(0.1));
+    // The bull from four saved points is the fit's bull: nothing lost by not storing it.
+    const bull = createImageMapper(back.boardPoints!)(BULL_CENTRE);
+    const fitBull = fit.toImage(BULL_CENTRE);
+    expect(Math.hypot(bull.x - fitBull.x, bull.y - fitBull.y)).toBeLessThan(0.1);
+  });
+
+  it("returns no board points when a board class is missing or doubled", () => {
+    expect(parseYoloLabels("1 0.5 0.1 0.04 0.04\n2 0.9 0.5 0.04 0.04\n", crop).boardPoints).toBeNull();
+    expect(parseYoloLabels("1 0.5 0.1 0 0\n1 0.5 0.1 0 0\n2 0 0 0 0\n3 0 0 0 0\n4 0 0 0 0\n", crop).boardPoints).toBeNull();
+    expect(parseYoloLabels("0 0.5 0.5 0.04 0.04\n\ngarbage\n", crop).tips).toHaveLength(1);
   });
 });
 

@@ -51,6 +51,16 @@ export async function hasLabel(folder: DatasetFolder, stem: string): Promise<boo
   }
 }
 
+/** The saved label file of this photo, or null if it has none yet. */
+export async function readLabels(folder: DatasetFolder, stem: string): Promise<string | null> {
+  try {
+    const handle = await folder.labels.getFileHandle(`${stem}.txt`);
+    return await (await handle.getFile()).text();
+  } catch {
+    return null;
+  }
+}
+
 async function writeFile(dir: FileSystemDirectoryHandle, name: string, data: Blob | string) {
   const handle = await dir.getFileHandle(name, { create: true });
   const stream = await handle.createWritable();

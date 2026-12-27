@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../hooks/useTranslation";
-import { centreSquare, isInsideCrop, sampleStem, toYoloLabels } from "../autoscore/labels";
+import { centreSquare, isInsideCrop, parseYoloLabels, sampleStem, toYoloLabels } from "../autoscore/labels";
+import { BULL_CENTRE, createImageMapper } from "../autoscore/boardGeometry";
 import {
   hasLabel,
   pickDatasetFolder,
+  readLabels,
   renderCrop,
   saveSample,
   supportsDatasetFolder,
@@ -53,15 +55,29 @@ export default function AutoScorePage() {
    * stay (when the size matches) — photos from one session usually share a
    * phone position, so they only need a check and maybe a nudge.
    */
-  function loadFile(file: File, keepBoardPoints: boolean) {
+  function loadFile(file: File, keepBoardPoints: boolean, savedLabels: string | null = null) {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       urlRef.current = url;
+      const width = img.naturalWidth;
+      const height = img.naturalHeight;
+      setPhoto({ url, width, height, stem: sampleStem(file.name) });
+      // A photo labelled before opens with its saved points, ready to correct.
+      const saved = savedLabels ? parseYoloLabels(savedLabels, centreSquare(width, height)) : null;
+      if (saved?.boardPoints) {
+        const boardPoints = saved.boardPoints;
+        // The saved board points are the fit's own, so four of them rebuild the same
+        // fit exactly — and with it the bull, which the label file does not store.
+        const bullAt = createImageMapper(boardPoints)(BULL_CENTRE);
+        board.startPhoto(width, height, { width, height, calibration: boardPoints, bull: bullAt, extras: [] });
+        board.setDarts(saved.tips.slice(0, MAX_DARTS));
+        setStatus({ kind: "info", text: t("autoscore.label.loadedSaved") });
+        return;
+      }
       const previous = keepBoardPoints && photo ? board.saved(photo.width, photo.height) : null;
-      const kept = board.startPhoto(img.naturalWidth, img.naturalHeight, previous);
-      setPhoto({ url, width: img.naturalWidth, height: img.naturalHeight, stem: sampleStem(file.name) });
+      const kept = board.startPhoto(width, height, previous);
       setStatus(kept ? { kind: "info", text: t("autoscore.label.carriedOver") } : null);
     };
     img.onerror = () => {
@@ -71,16 +87,29 @@ export default function AutoScorePage() {
     img.src = url;
   }
 
-  /** Opens photo `index` of `list`, skipping photos that already have a label file. */
-  async function openFromQueue(list: File[], index: number, keepBoardPoints: boolean) {
-    let i = index;
+  /**
+   * Opens a batch at its first photo without a label file, so a batch picked again
+   * later resumes where it stopped. With no unlabelled photo left it opens the last
+   * one, so ← still reaches every saved photo.
+   */
+  async function openBatch(list: File[]) {
+    let i = 0;
     if (folder) while (i < list.length && (await hasLabel(folder, sampleStem(list[i].name)))) i++;
     if (i >= list.length) {
+      await openAt(list, list.length - 1, false);
       setStatus({ kind: "ok", text: t("autoscore.label.batchDone") });
-      return false;
+      return;
     }
-    setQueueIndex(i);
-    loadFile(list[i], keepBoardPoints);
+    await openAt(list, i, false);
+  }
+
+  /** Opens photo `index` of `list`, with its saved labels if it has any. */
+  async function openAt(list: File[], index: number, keepBoardPoints: boolean) {
+    if (index < 0 || index >= list.length) return false;
+    const file = list[index];
+    const saved = folder ? await readLabels(folder, sampleStem(file.name)) : null;
+    setQueueIndex(index);
+    loadFile(file, keepBoardPoints, saved);
     return true;
   }
 
@@ -92,7 +121,7 @@ export default function AutoScorePage() {
     // carried-over board points fit most photos as they are.
     const files = await sortByTaken(picked);
     setQueue(files);
-    void openFromQueue(files, 0, false);
+    void openBatch(files);
   }
 
   async function chooseFolder() {
@@ -114,10 +143,8 @@ export default function AutoScorePage() {
       await saveSample(folder, photo.stem, image, labels);
       const saved = t("autoscore.label.saved", { name: photo.stem, n: darts.length });
       setStatus({ kind: "ok", text: saved });
-      if (hasNext) {
-        const opened = await openFromQueue(queue, queueIndex + 1, true);
-        if (!opened) setStatus({ kind: "ok", text: `${saved} ${t("autoscore.label.batchDone")}` });
-      }
+      if (hasNext) await openAt(queue, queueIndex + 1, true);
+      else setStatus({ kind: "ok", text: `${saved} ${t("autoscore.label.batchDone")}` });
     } catch (err) {
       setStatus({ kind: "error", text: t("autoscore.label.saveFailed", { error: String(err) }) });
     } finally {
@@ -137,6 +164,9 @@ export default function AutoScorePage() {
       } else if (e.key === "Backspace") {
         e.preventDefault();
         board.undo();
+      } else if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && queue.length > 1 && !saving) {
+        e.preventDefault();
+        void openAt(queue, queueIndex + (e.key === "ArrowLeft" ? -1 : 1), true);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -177,6 +207,14 @@ export default function AutoScorePage() {
       </div>
       {photo && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
+          {queueIndex > 0 && (
+            <button
+              onClick={() => void openAt(queue, queueIndex - 1, true)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-800"
+            >
+              ← {t("autoscore.label.back")}
+            </button>
+          )}
           <button
             onClick={() => void saveLabels()}
             disabled={!canSave}
@@ -186,7 +224,7 @@ export default function AutoScorePage() {
           </button>
           {hasNext && (
             <button
-              onClick={() => void openFromQueue(queue, queueIndex + 1, true)}
+              onClick={() => void openAt(queue, queueIndex + 1, true)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-800"
             >
               {t("autoscore.label.skip")} →
