@@ -328,6 +328,21 @@
             "output": "Ausgabe",
             "noModel": "Kein Modell unter models/speedtest.onnx. Zuerst training/export_onnx.py am PC ausführen.",
             "explain": "Das Modell ist untrainiert, aber die Geschwindigkeit hängt von Größe und Eingabe ab, nicht von den Gewichten. Unter ~300 ms pro Foto reicht locker fürs Zählen nach jeder Aufnahme; der Live-Modus braucht deutlich weniger."
+        },
+        "visit": {
+            "title": "Per Foto zählen",
+            "needs": "{name} braucht {score}",
+            "cancel": "Abbrechen",
+            "submit": "{score} eintragen",
+            "submitBust": "Bust eintragen",
+            "submitCheckout": "Checkout eintragen",
+            "checkout": "Checkout!",
+            "bust": "Bust",
+            "left": "Rest {n}",
+            "noDarts": "Keine Darts angetippt",
+            "missing": "Nicht angetippte Darts zählen als daneben.",
+            "notOpened": "Noch kein Double-In: Darts davor zählen nichts.",
+            "kept": "Board-Punkte vom letzten Foto übernommen: prüfe, ob sie auf den Drähten sitzen."
         }
     }
 }

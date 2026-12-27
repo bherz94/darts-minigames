@@ -328,6 +328,21 @@
             "output": "Output",
             "noModel": "No model found at models/speedtest.onnx. Run training/export_onnx.py on the PC first.",
             "explain": "The model is untrained, but speed depends on its size and input, not its weights. Under ~300 ms per photo is comfortable for scoring after each visit; live mode wants well under that."
+        },
+        "visit": {
+            "title": "Score by photo",
+            "needs": "{name} needs {score}",
+            "cancel": "Cancel",
+            "submit": "Submit {score}",
+            "submitBust": "Submit bust",
+            "submitCheckout": "Submit checkout",
+            "checkout": "Checkout!",
+            "bust": "Bust",
+            "left": "{n} left",
+            "noDarts": "No darts tapped",
+            "missing": "Darts you don't tap count as misses.",
+            "notOpened": "No double in yet: darts before it score nothing.",
+            "kept": "Board points kept from the last photo: check they sit on the wires."
         }
     }
 }

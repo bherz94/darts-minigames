@@ -14,6 +14,13 @@ export interface HistoryEntry {
   doubleAttempted: boolean;
   doubleHit: boolean;
   finishingDart?: 1 | 2 | 3;
+  /** The visit's darts (e.g. ["T20", "S5", "D16"]) when it was scored by photo. */
+  darts?: string[];
+}
+
+/** Reads a stored `darts` list back, dropping anything that isn't a list of labels. */
+export function hydrateDarts(raw: unknown): string[] | undefined {
+  return Array.isArray(raw) && raw.length <= 3 && raw.every((d) => typeof d === "string") ? raw : undefined;
 }
 
 export interface LegHistory {

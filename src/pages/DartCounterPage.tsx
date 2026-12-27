@@ -11,8 +11,11 @@ import {
   HistoryEntry,
   LegHistory,
   MatchFormat,
+  hydrateDarts,
   playerName,
 } from "../utils/dartCounterTypes";
+import CameraVisitModal from "../autoscore/CameraVisitModal";
+import type { VisitResult } from "../autoscore/evaluateVisit";
 import { buildStoredMatch, saveMatch } from "../utils/matchHistory";
 import { PlayerRef, onProfilesChanged, profileSlot, syncAllToProfiles } from "../utils/profiles";
 import PlayerAvatar from "../components/PlayerAvatar";
@@ -122,6 +125,7 @@ function hydrateEntry(raw: unknown): HistoryEntry {
     doubleAttempted: !!e.doubleAttempted,
     doubleHit: !!e.doubleHit,
     finishingDart: e.finishingDart === 1 || e.finishingDart === 2 || e.finishingDart === 3 ? e.finishingDart : undefined,
+    darts: hydrateDarts(e.darts),
   };
 }
 
@@ -349,6 +353,7 @@ export default function DartCounterPage() {
     opensScoring: boolean;
   } | null>(null);
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [showResumeModal, setShowResumeModal] = useState(!!savedGame);
   const [historyPopupPlayer, setHistoryPopupPlayer] = useState<number | null>(null);
   const [callerMuted, setCallerMuted] = useState(loadCallerMuted);
@@ -432,7 +437,7 @@ export default function DartCounterPage() {
     : 1;
   const finishDartOptions = ([1, 2, 3] as const).filter((n) => n >= minFinishDart);
 
-  const anyModalOpen = !!(bullPending || doubleOutConfirm || (game && game.legWinnerId) || leaveModalOpen || historyPopupPlayer !== null);
+  const anyModalOpen = !!(bullPending || doubleOutConfirm || (game && game.legWinnerId) || leaveModalOpen || historyPopupPlayer !== null || cameraOpen);
 
   // Index of the card highlighted as "on throw", or null when no one is active
   const activePlayerIndex =
@@ -594,7 +599,7 @@ export default function DartCounterPage() {
     effectiveScore: number,
     isBust: boolean,
     opensScoring: boolean,
-    extras: { noScore?: boolean; doubleHit?: boolean; finishingDart?: 1 | 2 | 3 } = {},
+    extras: { noScore?: boolean; doubleHit?: boolean; finishingDart?: 1 | 2 | 3; darts?: string[] } = {},
   ) {
     if (!game) return;
     const player = game.players[idx];
@@ -613,6 +618,7 @@ export default function DartCounterPage() {
       doubleAttempted: game.matchFormat.doubleOut && player.score <= 170,
       doubleHit: extras.doubleHit ?? false,
       finishingDart: extras.finishingDart,
+      ...(extras.darts ? { darts: extras.darts } : {}),
     };
 
     const updatedPlayer: CounterPlayer = {
@@ -707,6 +713,21 @@ export default function DartCounterPage() {
     const { idx, effectiveScore, opensScoring } = doubleOutConfirm;
     setDoubleOutConfirm(null);
     commitThrow(idx, effectiveScore, false, opensScoring, { doubleHit: true, finishingDart: dartNumber });
+  }
+
+  /**
+   * A visit confirmed on the camera screen. evaluateVisit has already applied
+   * double in/out and bust rules dart by dart, and on a checkout it knows the
+   * finishing dart, so the "which dart?" question never comes up.
+   */
+  function handleSubmitVisit(result: VisitResult) {
+    setCameraOpen(false);
+    if (!game || game.winnerId || game.legWinnerId) return;
+    commitThrow(game.currentPlayerIndex, result.scored, result.bust, result.opensScoring, {
+      doubleHit: result.checkout && game.matchFormat.doubleOut,
+      finishingDart: result.checkout ? (Math.min(Math.max(result.dartsUsed, 1), 3) as 1 | 2 | 3) : undefined,
+      darts: result.darts.map((d) => d.label),
+    });
   }
 
   function handleNextLeg() {
@@ -1570,8 +1591,16 @@ export default function DartCounterPage() {
                 {t("counter.game.clear")}
               </button>
               <button
+                onClick={() => setCameraOpen(true)}
+                aria-label={t("autoscore.visit.title")}
+                title={t("autoscore.visit.title")}
+                className="h-16 rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-2xl transition hover:bg-cyan-500/20"
+              >
+                📷
+              </button>
+              <button
                 onClick={() => pressDigit(0)}
-                className="col-span-2 h-16 rounded-xl bg-slate-700 text-2xl font-semibold text-white transition hover:bg-slate-600"
+                className="h-16 rounded-xl bg-slate-700 text-2xl font-semibold text-white transition hover:bg-slate-600"
               >
                 0
               </button>
@@ -1591,6 +1620,18 @@ export default function DartCounterPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Camera screen: score the visit from a photo, then confirm. */}
+      {cameraOpen && game && (
+        <CameraVisitModal
+          playerName={game.players[game.currentPlayerIndex].name}
+          remaining={game.players[game.currentPlayerIndex].score}
+          rules={game.matchFormat}
+          hasOpened={game.players[game.currentPlayerIndex].hasOpenedScoring}
+          onSubmit={handleSubmitVisit}
+          onClose={() => setCameraOpen(false)}
+        />
       )}
 
       {/* Bull-off popup — one tap picks the winner head-to-head, a tapped

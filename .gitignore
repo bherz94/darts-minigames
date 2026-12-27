@@ -147,3 +147,4 @@ training/.venv/
 __pycache__/
 *.pt
 public/models/speedtest.onnx
+training/*.onnx

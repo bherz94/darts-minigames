@@ -7,6 +7,7 @@ import {
   ScoredLeg,
   computeAggregateStats,
   getPlayerLegs,
+  hydrateDarts,
   legScored,
 } from "./dartCounterTypes";
 import { getProfile } from "./profiles";
@@ -70,6 +71,7 @@ function hydrateEntry(raw: unknown): HistoryEntry {
       e.finishingDart === 1 || e.finishingDart === 2 || e.finishingDart === 3
         ? e.finishingDart
         : undefined,
+    darts: hydrateDarts(e.darts),
   };
 }
 
