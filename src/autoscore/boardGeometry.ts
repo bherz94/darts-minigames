@@ -10,14 +10,29 @@ export type DartHit = { label: string; value: number; isDouble: boolean };
 /** Sector numbers clockwise from the top. */
 export const SECTOR_ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
 
-/** Radii in mm from the centre of the board (standard regulation sizes). */
+/**
+ * Assumed wire thickness. Regulation boards don't fix it; ~1 mm is typical, and
+ * thin-wire boards come in a little under.
+ */
+export const WIRE_MM = 1;
+
+/**
+ * Scoring boundaries in mm from the centre of the board, taken at the CENTRE
+ * of each wire — a dart lands on one side of the wire or the other.
+ *
+ * The regulation sizes are measured to the OUTSIDE of the double and treble
+ * wires (170 and 107 mm), and the 8 mm ring widths and the bull diameters
+ * (12.7 / 31.8 mm) are INSIDE the wires. So each ring's inner wire sits a full
+ * wire thickness further in than "170 − 8" suggests. Using 162 / 99 drew the
+ * inner edges of both rings ~1.5 mm too far out on a real board.
+ */
 export const BOARD_RADII = {
-  bull: 6.35,
-  outerBull: 15.9,
-  tripleIn: 99,
-  tripleOut: 107,
-  doubleIn: 162,
-  doubleOut: 170,
+  bull: 12.7 / 2 + WIRE_MM / 2,
+  outerBull: 31.8 / 2 + WIRE_MM / 2,
+  tripleIn: 107 - WIRE_MM - 8 - WIRE_MM / 2,
+  tripleOut: 107 - WIRE_MM / 2,
+  doubleIn: 170 - WIRE_MM - 8 - WIRE_MM / 2,
+  doubleOut: 170 - WIRE_MM / 2,
 } as const;
 
 const R = BOARD_RADII;
