@@ -9,6 +9,7 @@ import {
   supportsDatasetFolder,
   type DatasetFolder,
 } from "../autoscore/dataset";
+import { sortByTaken } from "../autoscore/photoOrder";
 import BoardCanvas, { BoardTools, InstructionBox } from "../autoscore/BoardCanvas";
 import { MAX_DARTS, boardInstruction, displayLabel, useBoardPoints, type Photo } from "../autoscore/useBoardPoints";
 
@@ -83,10 +84,13 @@ export default function AutoScorePage() {
     return true;
   }
 
-  function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
+  async function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files ?? []);
     e.target.value = "";
-    if (files.length === 0) return;
+    if (picked.length === 0) return;
+    // In the order they were taken: one phone position after another, so the
+    // carried-over board points fit most photos as they are.
+    const files = await sortByTaken(picked);
     setQueue(files);
     void openFromQueue(files, 0, false);
   }
