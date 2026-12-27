@@ -7,8 +7,9 @@ import DartCounterPage from "./pages/DartCounterPage";
 import DartHistoryPage from "./pages/DartHistoryPage";
 import AutoScorePage from "./pages/AutoScorePage";
 import AutoScoreSpeedPage from "./pages/AutoScoreSpeedPage";
+import AutoScoreCapturePage from "./pages/AutoScoreCapturePage";
 
-type Page = "home" | "tictactoe" | "dartcounter" | "darthistory" | "autoscore" | "autoscorespeed";
+type Page = "home" | "tictactoe" | "dartcounter" | "darthistory" | "autoscore" | "autoscorespeed" | "autoscorecapture";
 
 function parseHash(hash: string): Page {
   if (hash === "#/tictactoe") return "tictactoe";
@@ -16,6 +17,7 @@ function parseHash(hash: string): Page {
   if (hash === "#/dartcounter/history") return "darthistory";
   if (hash === "#/autoscore") return "autoscore";
   if (hash === "#/autoscore/speed") return "autoscorespeed";
+  if (hash === "#/autoscore/capture") return "autoscorecapture";
   return "home";
 }
 
@@ -41,6 +43,7 @@ export default function App() {
         {currentPage === "darthistory" && <DartHistoryPage />}
         {currentPage === "autoscore" && <AutoScorePage />}
         {currentPage === "autoscorespeed" && <AutoScoreSpeedPage />}
+        {currentPage === "autoscorecapture" && <AutoScoreCapturePage />}
       </Layout>
     </TranslationProvider>
   );

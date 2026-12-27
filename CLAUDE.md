@@ -69,6 +69,7 @@ src/
     DartHistoryPage.tsx # archive of finished matches — per-player aggregates + per-match tables
     AutoScorePage.tsx   # #/autoscore photo test page + training-label export — tap board points, bull, tips, see the score
     AutoScoreSpeedPage.tsx # #/autoscore/speed — times public/models/speedtest.onnx with onnxruntime-web (WASM vs WebGPU)
+    AutoScoreCapturePage.tsx # #/autoscore/capture — live camera; photo when the board changes then settles (autoscore/stillTrigger.ts), uploaded to the PC
   App.tsx               # root: TranslationProvider, Layout, page routing via currentPage state
   locales/
     en.json
@@ -218,6 +219,8 @@ The fit (`fitBoard`) is a Hartley-normalised least-squares homography over the f
 Training lives in `training/` (Python, own venv at `training/.venv`, see its README): `prepare_dataset.py` checks the labels and splits by session, `train.py` trains on the RTX 3060 with **flipping and mosaic off** (a mirrored board swaps which crossing is 5|20), `export_onnx.py` writes ONNX into `public/models/` with `nms=False` (YOLO26's NMS-free head; the default export is the raw grid). Photos, labels and runs stay in `train_data/`, which git ignores, as are `*.pt` and `public/models/speedtest.onnx`. `onnxruntime-web` is only ever loaded by dynamic `import()`, so it stays out of the main bundle; its `.wasm` is outside the PWA precache globs.
 
 The dart counter's 📷 key (bottom row of the numpad) opens `CameraVisitModal`. A confirmed visit goes through `handleSubmitVisit` → `commitThrow`, not `handleSubmitScore`: `evaluateVisit` has already applied double in/out and bust dart by dart and knows the finishing dart, so the "which dart?" modal is skipped. A photo cannot show throw order, so `evaluateVisit` takes any order that checks out (an order that checks out *before* its last dart is impossible and never chosen); otherwise the tapped order. The visit's labels are stored as `HistoryEntry.darts` — optional, read back by `hydrateDarts` in **both** `hydrateEntry` functions (DartCounterPage and matchHistory), so older games load unchanged. Board points persist under `darts-autoscore-board` and are reused for photos of the same size.
+
+Photo collection: `#/autoscore/capture` runs on the phone. It compares 160 px greyscale thumbnails of the centre square every 150 ms (`stillTrigger.ts`, pure and tested): movement resets a stillness timer, and after ~1 s of stillness a photo is taken if the scene differs from the last photo. Photos go by `POST <base>__autoscore/upload` to `vite.autoscoreUpload.js`, a plugin on the **dev and preview servers only**, which writes `train_photos/capture_<date>_<time>.jpg` (JPEG only, cleaned name, never overwrites). Without that server (GitHub Pages) the page downloads each photo instead. Changing the plugin needs a server restart. The Pixel speed check settled on **WASM** (~290 ms per photo at 800 px; WebGPU ~710 ms).
 
 Gestures: a tap places a point on release, **also on top of an existing point** (a bullseye lands right on the bull marker); a slide on empty photo scrolls natively; a slide on a point drags it with a magnifier. Grab areas are HTML divs over the SVG, not SVG shapes — Chrome ignores `touch-action` on elements inside an `<svg>`, so an SVG grab area lets the browser turn a drag into a scroll (`pointercancel`) a few moves in.
 

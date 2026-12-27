@@ -147,6 +147,9 @@ export default function AutoScorePage() {
       <h1 className="text-2xl font-bold tracking-tight">{t("autoscore.title")}</h1>
       <p className="mt-1 text-sm text-slate-400">
         {t("autoscore.subtitle")}{" "}
+        <a href="#/autoscore/capture" className="text-cyan-300 underline-offset-2 hover:underline">
+          {t("autoscore.capture.link")} →
+        </a>{" "}
         <a href="#/autoscore/speed" className="text-cyan-300 underline-offset-2 hover:underline">
           {t("autoscore.speed.link")} →
         </a>

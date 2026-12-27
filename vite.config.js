@@ -2,11 +2,14 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { VitePWA } from "vite-plugin-pwa";
+import autoscoreUpload from "./vite.autoscoreUpload.js";
 
 export default defineConfig(({ command }) => ({
   plugins: [
     react(),
     tailwindcss(),
+    // Photos from the auto-score capture page land in train_photos/ (dev/preview only).
+    autoscoreUpload(),
     VitePWA({
       registerType: "autoUpdate",
       includeAssets: ["sloth.svg", "favicon.ico", "apple-touch-icon-180x180.png"],

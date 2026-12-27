@@ -343,6 +343,32 @@
             "missing": "Nicht angetippte Darts zählen als daneben.",
             "notOpened": "Noch kein Double-In: Darts davor zählen nichts.",
             "kept": "Board-Punkte vom letzten Foto übernommen: prüfe, ob sie auf den Drähten sitzen."
+        },
+        "capture": {
+            "link": "Fotos automatisch aufnehmen",
+            "title": "Automatische Aufnahme",
+            "subtitle": "Sammelt Trainingsfotos beim Spielen: ein Foto, sobald sich das Board ändert und danach ruhig bleibt, z. B. nach jedem Dart und nach dem Ziehen.",
+            "insecure": "Die Live-Kamera braucht eine sichere Seite. Öffne am Handy chrome://flags, aktiviere \"Insecure origins treated as secure\", trag die Adresse dieser Seite ein (z. B. http://192.168.178.7:4173) und starte Chrome neu.",
+            "start": "Kamera starten",
+            "pause": "Pause",
+            "resume": "Weiter",
+            "paused": "Pausiert",
+            "now": "Jetzt",
+            "stop": "Stopp",
+            "onPc": "{n} am PC",
+            "toPc": "Fotos landen direkt in train_photos/ am PC.",
+            "toDownloads": "Kein PC-Server hier, deshalb wird jedes Foto auf dieses Gerät heruntergeladen.",
+            "saveFailed": "Foto konnte nicht gespeichert werden: {error}",
+            "sensitivity": "Empfindlichkeit",
+            "sens": {
+                "low": "Niedrig",
+                "normal": "Normal",
+                "high": "Hoch"
+            },
+            "fullRes": "Fotos in voller Auflösung (langsamer; aus = Videobilder)",
+            "video": "Video",
+            "metrics": "Bewegung {motion} · Änderung seit dem letzten Foto {scene}",
+            "explain": "Halte das ganze Board im gestrichelten Quadrat: Nur dieser Teil wird fürs Training genutzt. Erhöhe die Empfindlichkeit, wenn ein Dart verpasst wird, senke sie, wenn grundlos Fotos entstehen. Fotos mit Personen kannst du beim Labeln überspringen."
         }
     }
 }
