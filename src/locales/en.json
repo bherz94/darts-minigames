@@ -278,6 +278,7 @@
         "tapDart": "Tap the tip of dart {n}, where it enters the board.",
         "done": "All three darts placed. Drag any point to correct it.",
         "dragHint": "Tap to place · drag a point to adjust it",
+        "mouseHint": "Click to place · drag a point · Ctrl + scroll zooms · middle mouse moves",
         "zoomIn": "Zoom in",
         "zoomOut": "Zoom out",
         "dart": "Dart {n}",

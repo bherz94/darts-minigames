@@ -8,14 +8,19 @@ import { displayLabel, type BoardPoints, type DragTarget, type Photo } from "./u
  * The photo with its zoom bar, the board drawn over it, and every point as a
  * draggable marker. Gestures: a tap places the next point on release; a slide
  * on empty photo scrolls natively; a slide on a point drags it with a magnifier.
+ * With a mouse: Ctrl + wheel zooms around the cursor, middle button drags the photo.
  *
- * Give it `key={photo.url}` so zoom and scroll start fresh for every photo.
+ * Its key decides when zoom and scroll start fresh: `photo.url` for every photo,
+ * the photo size to keep the view across a batch of same-size photos.
  */
 
 /** Magnifier shown while dragging: diameter in CSS px, and its cap in CSS px per photo px. */
 const LOUPE_SIZE = 128;
 const LOUPE_MAX_SCALE = 3;
-const ZOOM_LEVELS = [1, 1.5, 2, 3, 4, 6];
+/** Steps for the − / + buttons; Ctrl + wheel zooms smoothly in between. */
+const ZOOM_LEVELS = [1, 1.5, 2, 3, 4, 6, 8];
+const MIN_ZOOM = ZOOM_LEVELS[0];
+const MAX_ZOOM = ZOOM_LEVELS[ZOOM_LEVELS.length - 1];
 // CSS px a tap may wobble: a finger needs room, a mouse does not — and on the PC a
 // small nudge of a point should drag it right away.
 const TAP_SLOP = { touch: 10, mouse: 3 };
@@ -46,7 +51,7 @@ export default function BoardCanvas({
 }) {
   const { t } = useTranslation();
   const { calibration, bull, extras, darts, refining, validFit, hits } = board;
-  const [zoomIndex, setZoomIndex] = useState(0);
+  const [zoom, setZoom] = useState(1);
   const [drag, setDrag] = useState<DragTarget | null>(null);
   const [renderedWidth, setRenderedWidth] = useState(1);
   const [pending, setPending] = useState<Point | null>(null);
@@ -61,10 +66,13 @@ export default function BoardCanvas({
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  // Scroll centre (as a fraction of the content) to restore after a zoom change.
-  const pendingCentre = useRef<{ x: number; y: number } | null>(null);
-
-  const zoom = ZOOM_LEVELS[zoomIndex];
+  // After a zoom change: the content point (as a fraction of the content) that
+  // must end up at viewport position (vx, vy) — the centre for the buttons, the
+  // mouse for Ctrl + wheel, so the spot under the cursor stays put.
+  const pendingAnchor = useRef<{ fx: number; fy: number; vx: number; vy: number } | null>(null);
+  // Middle-mouse pan in progress: where it started, and the scroll position then.
+  const pan = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
+  const [panning, setPanning] = useState(false);
 
   // Track the photo's on-screen width so handles keep a constant screen size.
   useEffect(() => {
@@ -77,12 +85,82 @@ export default function BoardCanvas({
 
   useLayoutEffect(() => {
     const vp = viewportRef.current;
-    const centre = pendingCentre.current;
-    if (!vp || !centre) return;
-    vp.scrollLeft = centre.x * vp.scrollWidth - vp.clientWidth / 2;
-    vp.scrollTop = centre.y * vp.scrollHeight - vp.clientHeight / 2;
-    pendingCentre.current = null;
-  }, [zoomIndex]);
+    const a = pendingAnchor.current;
+    if (!vp || !a) return;
+    vp.scrollLeft = a.fx * vp.scrollWidth - a.vx;
+    vp.scrollTop = a.fy * vp.scrollHeight - a.vy;
+    pendingAnchor.current = null;
+  }, [zoom]);
+
+  /** Zooms to `next`, keeping the content under viewport position (vx, vy) in place. */
+  function zoomTo(next: number, vx?: number, vy?: number) {
+    const vp = viewportRef.current;
+    const clamped = Math.min(Math.max(next, MIN_ZOOM), MAX_ZOOM);
+    if (vp) {
+      const x = vx ?? vp.clientWidth / 2;
+      const y = vy ?? vp.clientHeight / 2;
+      pendingAnchor.current = {
+        fx: (vp.scrollLeft + x) / vp.scrollWidth,
+        fy: (vp.scrollTop + y) / vp.scrollHeight,
+        vx: x,
+        vy: y,
+      };
+    }
+    setZoom(clamped);
+  }
+
+  // Ctrl + wheel zooms around the mouse. A native listener, because React's wheel
+  // handler is passive and could not stop the browser zooming the whole page.
+  const zoomRef = useRef(zoom);
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    function onWheel(e: WheelEvent) {
+      if (!e.ctrlKey || !vp) return;
+      e.preventDefault();
+      // Pixel deltas from a mouse wheel are ~100 a notch; trackpad pinches are small.
+      const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      const rect = vp.getBoundingClientRect();
+      const next = zoomRef.current * Math.exp(-delta / 400);
+      zoomRef.current = Math.min(Math.max(next, MIN_ZOOM), MAX_ZOOM);
+      zoomTo(next, e.clientX - rect.left, e.clientY - rect.top);
+    }
+    vp.addEventListener("wheel", onWheel, { passive: false });
+    return () => vp.removeEventListener("wheel", onWheel);
+    // Registered once: zoomTo only reads refs and the state setter.
+  }, []);
+
+  // Middle mouse: hold and drag to move the zoomed photo, like a finger on a phone.
+  // Runs in the capture phase so a press over a point does not start a drag.
+  function handlePanDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.pointerType !== "mouse" || e.button !== 1) return;
+    const vp = viewportRef.current;
+    if (!vp) return;
+    e.preventDefault();
+    e.stopPropagation();
+    vp.setPointerCapture(e.pointerId);
+    pan.current = { id: e.pointerId, x: e.clientX, y: e.clientY, left: vp.scrollLeft, top: vp.scrollTop };
+    setPanning(true);
+  }
+
+  function handlePanMove(e: React.PointerEvent<HTMLDivElement>) {
+    const p = pan.current;
+    const vp = viewportRef.current;
+    if (!p || p.id !== e.pointerId || !vp) return;
+    e.stopPropagation();
+    vp.scrollLeft = p.left - (e.clientX - p.x);
+    vp.scrollTop = p.top - (e.clientY - p.y);
+  }
+
+  function handlePanUp(e: React.PointerEvent<HTMLDivElement>) {
+    if (pan.current?.id !== e.pointerId) return;
+    e.stopPropagation();
+    pan.current = null;
+    setPanning(false);
+  }
 
   // Board wireframe in image pixels — rings as sampled polylines, wires as lines.
   const overlay = useMemo(() => {
@@ -179,15 +257,13 @@ export default function BoardCanvas({
     });
   }
 
-  function changeZoom(next: number) {
-    const vp = viewportRef.current;
-    if (vp) {
-      pendingCentre.current = {
-        x: (vp.scrollLeft + vp.clientWidth / 2) / vp.scrollWidth,
-        y: (vp.scrollTop + vp.clientHeight / 2) / vp.scrollHeight,
-      };
-    }
-    setZoomIndex(Math.min(Math.max(next, 0), ZOOM_LEVELS.length - 1));
+  /** The buttons step through ZOOM_LEVELS from wherever Ctrl + wheel left the zoom. */
+  function stepZoom(direction: 1 | -1) {
+    const next =
+      direction > 0
+        ? ZOOM_LEVELS.find((z) => z > zoom + 0.01)
+        : [...ZOOM_LEVELS].reverse().find((z) => z < zoom - 0.01);
+    if (next !== undefined) zoomTo(next);
   }
 
   /** The point being dragged, for the magnifier. */
@@ -207,26 +283,40 @@ export default function BoardCanvas({
     <>
       <div className="mt-3 flex items-center gap-2">
         <button
-          onClick={() => changeZoom(zoomIndex - 1)}
-          disabled={zoomIndex === 0}
+          onClick={() => stepZoom(-1)}
+          disabled={zoom <= MIN_ZOOM + 0.01}
           className="h-9 w-9 rounded-lg border border-slate-700 bg-slate-900 text-lg text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
           aria-label={t("autoscore.zoomOut")}
         >
           −
         </button>
-        <span className="w-12 text-center text-sm tabular-nums text-slate-300">{zoom}×</span>
+        <span className="w-12 text-center text-sm tabular-nums text-slate-300">
+          {Number.isInteger(Math.round(zoom * 10) / 10) ? Math.round(zoom) : zoom.toFixed(1)}×
+        </span>
         <button
-          onClick={() => changeZoom(zoomIndex + 1)}
-          disabled={zoomIndex === ZOOM_LEVELS.length - 1}
+          onClick={() => stepZoom(1)}
+          disabled={zoom >= MAX_ZOOM - 0.01}
           className="h-9 w-9 rounded-lg border border-slate-700 bg-slate-900 text-lg text-slate-200 transition hover:bg-slate-800 disabled:opacity-40"
           aria-label={t("autoscore.zoomIn")}
         >
           +
         </button>
-        <span className="ml-auto text-xs text-slate-500">{t("autoscore.dragHint")}</span>
+        <span className="ml-auto text-xs text-slate-500 pointer-fine:hidden">{t("autoscore.dragHint")}</span>
+        <span className="ml-auto hidden text-xs text-slate-500 pointer-fine:inline">{t("autoscore.mouseHint")}</span>
       </div>
 
-      <div ref={viewportRef} className={`mt-2 ${maxHeightClass} overflow-auto rounded-xl border border-slate-700 bg-black`}>
+      <div
+        ref={viewportRef}
+        className={`mt-2 ${maxHeightClass} overflow-auto rounded-xl border border-slate-700 bg-black ${panning ? "cursor-grabbing" : ""}`}
+        onPointerDownCapture={handlePanDown}
+        onPointerMoveCapture={handlePanMove}
+        onPointerUpCapture={handlePanUp}
+        onPointerCancelCapture={handlePanUp}
+        // Windows Chrome/Edge start autoscroll on a middle press; this stops it.
+        onMouseDown={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
+      >
         <div
           ref={canvasRef}
           className="relative"

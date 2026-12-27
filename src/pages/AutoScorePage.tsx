@@ -146,8 +146,70 @@ export default function AutoScorePage() {
   const instruction = boardInstruction(board, t, !!photo);
   const total = hits.reduce((sum, h) => sum + h.value, 0);
 
+  const labelSection = !canLabel ? (
+    <section className="mt-6 rounded-xl border border-violet-500/30 bg-violet-500/5 p-4 lg:mt-3">
+      <h2 className="text-base font-semibold text-violet-200">{t("autoscore.label.title")}</h2>
+      <p className="mt-1 text-xs text-slate-400">
+        {window.isSecureContext
+          ? t("autoscore.label.unsupportedBrowser")
+          : t("autoscore.label.unsupportedInsecure", {
+              url: `http://localhost:${window.location.port}${window.location.pathname}#/autoscore`,
+            })}
+      </p>
+    </section>
+  ) : (
+    <section className="mt-6 rounded-xl border border-violet-500/30 bg-violet-500/5 p-4 lg:mt-3">
+      <h2 className="text-base font-semibold text-violet-200">{t("autoscore.label.title")}</h2>
+      <p className="mt-1 text-xs text-slate-400">{t("autoscore.label.explain")}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          onClick={chooseFolder}
+          className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-700"
+        >
+          📁 {folder ? t("autoscore.label.folder", { name: folder.name }) : t("autoscore.label.chooseFolder")}
+        </button>
+        {photo && (
+          <span className="break-all text-xs text-slate-400">
+            {photo.stem}
+            {queue.length > 1 && ` · ${t("autoscore.label.progress", { n: queueIndex + 1, total: queue.length })}`}
+          </span>
+        )}
+      </div>
+      {photo && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => void saveLabels()}
+            disabled={!canSave}
+            className="rounded-lg border border-violet-500/50 bg-violet-500/20 px-3 py-1.5 text-sm font-medium text-violet-100 transition hover:bg-violet-500/30 disabled:opacity-40"
+          >
+            💾 {hasNext ? t("autoscore.label.saveNext") : t("autoscore.label.save")}
+          </button>
+          {hasNext && (
+            <button
+              onClick={() => void openFromQueue(queue, queueIndex + 1, true)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-800"
+            >
+              {t("autoscore.label.skip")} →
+            </button>
+          )}
+          <span className="text-xs text-slate-500">{t("autoscore.label.keys")}</span>
+        </div>
+      )}
+      {pointOutsideCrop && <p className="mt-2 text-xs text-red-300">{t("autoscore.label.outsideCrop")}</p>}
+      {status && (
+        <p
+          className={`mt-2 text-xs ${
+            status.kind === "error" ? "text-red-300" : status.kind === "ok" ? "text-emerald-300" : "text-amber-200"
+          }`}
+        >
+          {status.text}
+        </p>
+      )}
+    </section>
+  );
+
   return (
-    <main className="mx-auto max-w-3xl px-4 py-6">
+    <main className="mx-auto max-w-3xl px-4 py-6 lg:max-w-7xl">
       <h1 className="text-2xl font-bold tracking-tight">{t("autoscore.title")}</h1>
       <p className="mt-1 text-sm text-slate-400">
         {t("autoscore.subtitle")}{" "}
@@ -174,100 +236,53 @@ export default function AutoScorePage() {
           and anything above the photo that resizes would move it under the finger. */}
       {!photo && <InstructionBox text={instruction.text} />}
 
+      {/* On a wide screen the score and the labelling controls sit in a column to the
+          right of the photo, so the photo gets the full height and nothing moves under
+          the mouse; on a phone everything stacks below it. */}
       {photo && (
-        <>
-          <BoardCanvas key={photo.url} photo={photo} board={board} crop={crop} imgRef={imgRef} />
+        <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-5">
+          <div>
+            <BoardCanvas
+              // Keyed on the size, not the photo: the next photo of a batch keeps the
+              // zoom and scroll position, which mostly frame the same spot again.
+              key={`${photo.width}x${photo.height}`}
+              photo={photo}
+              board={board}
+              crop={crop}
+              imgRef={imgRef}
+              maxHeightClass="max-h-[70vh] lg:max-h-[calc(100vh-11rem)]"
+            />
+            <InstructionBox {...instruction} />
+            <BoardTools board={board} />
+          </div>
 
-          <InstructionBox {...instruction} />
-
-          <div className="mt-3 rounded-xl border border-slate-700 bg-slate-900 p-4">
-            <div className="grid grid-cols-4 gap-2 text-center">
-              {Array.from({ length: MAX_DARTS }, (_, i) => (
-                <div key={i} className="rounded-lg bg-slate-800 px-2 py-2">
-                  <div className="text-xs text-slate-400">{t("autoscore.dart", { n: i + 1 })}</div>
-                  <div className="text-lg font-semibold tabular-nums text-white">
-                    {hits[i] ? displayLabel(hits[i], t) : "–"}
+          <aside className="lg:sticky lg:top-16 lg:mt-14">
+            <div className="mt-3 rounded-xl border border-slate-700 bg-slate-900 p-4 lg:mt-0">
+              <div className="grid grid-cols-4 gap-2 text-center lg:grid-cols-1 lg:text-left">
+                {Array.from({ length: MAX_DARTS }, (_, i) => (
+                  <div
+                    key={i}
+                    className="rounded-lg bg-slate-800 px-2 py-2 lg:flex lg:items-baseline lg:gap-3 lg:px-3"
+                  >
+                    <div className="text-xs text-slate-400 lg:w-12">{t("autoscore.dart", { n: i + 1 })}</div>
+                    <div className="text-lg font-semibold tabular-nums text-white lg:flex-1">
+                      {hits[i] ? displayLabel(hits[i], t) : "–"}
+                    </div>
+                    {hits[i] && <div className="text-xs tabular-nums text-slate-400 lg:text-sm">{hits[i].value}</div>}
                   </div>
-                  {hits[i] && <div className="text-xs tabular-nums text-slate-400">{hits[i].value}</div>}
+                ))}
+                <div className="rounded-lg bg-cyan-500/10 px-2 py-2 lg:flex lg:items-baseline lg:gap-3 lg:px-3">
+                  <div className="text-xs text-cyan-300 lg:flex-1">{t("autoscore.total")}</div>
+                  <div className="text-2xl font-bold tabular-nums text-cyan-200">{hits.length ? total : "–"}</div>
                 </div>
-              ))}
-              <div className="rounded-lg bg-cyan-500/10 px-2 py-2">
-                <div className="text-xs text-cyan-300">{t("autoscore.total")}</div>
-                <div className="text-2xl font-bold tabular-nums text-cyan-200">{hits.length ? total : "–"}</div>
               </div>
             </div>
-          </div>
-
-          <BoardTools board={board} />
-        </>
+            {labelSection}
+          </aside>
+        </div>
       )}
 
-
-      {!canLabel && (
-        <section className="mt-6 rounded-xl border border-violet-500/30 bg-violet-500/5 p-4">
-          <h2 className="text-base font-semibold text-violet-200">{t("autoscore.label.title")}</h2>
-          <p className="mt-1 text-xs text-slate-400">
-            {window.isSecureContext
-              ? t("autoscore.label.unsupportedBrowser")
-              : t("autoscore.label.unsupportedInsecure", {
-                  url: `http://localhost:${window.location.port}${window.location.pathname}#/autoscore`,
-                })}
-          </p>
-        </section>
-      )}
-
-      {canLabel && (
-        <section className="mt-6 rounded-xl border border-violet-500/30 bg-violet-500/5 p-4">
-          <h2 className="text-base font-semibold text-violet-200">{t("autoscore.label.title")}</h2>
-          <p className="mt-1 text-xs text-slate-400">{t("autoscore.label.explain")}</p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              onClick={chooseFolder}
-              className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-700"
-            >
-              📁 {folder ? t("autoscore.label.folder", { name: folder.name }) : t("autoscore.label.chooseFolder")}
-            </button>
-            {photo && (
-              <span className="text-xs text-slate-400">
-                {photo.stem}
-                {queue.length > 1 && ` · ${t("autoscore.label.progress", { n: queueIndex + 1, total: queue.length })}`}
-              </span>
-            )}
-          </div>
-          {photo && (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => void saveLabels()}
-                disabled={!canSave}
-                className="rounded-lg border border-violet-500/50 bg-violet-500/20 px-3 py-1.5 text-sm font-medium text-violet-100 transition hover:bg-violet-500/30 disabled:opacity-40"
-              >
-                💾 {hasNext ? t("autoscore.label.saveNext") : t("autoscore.label.save")}
-              </button>
-              {hasNext && (
-                <button
-                  onClick={() => void openFromQueue(queue, queueIndex + 1, true)}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm text-slate-200 transition hover:bg-slate-800"
-                >
-                  {t("autoscore.label.skip")} →
-                </button>
-              )}
-              <span className="text-xs text-slate-500">{t("autoscore.label.keys")}</span>
-            </div>
-          )}
-          {pointOutsideCrop && (
-            <p className="mt-2 text-xs text-red-300">{t("autoscore.label.outsideCrop")}</p>
-          )}
-          {status && (
-            <p
-              className={`mt-2 text-xs ${
-                status.kind === "error" ? "text-red-300" : status.kind === "ok" ? "text-emerald-300" : "text-amber-200"
-              }`}
-            >
-              {status.text}
-            </p>
-          )}
-        </section>
-      )}
+      {!photo && labelSection}
     </main>
   );
 }

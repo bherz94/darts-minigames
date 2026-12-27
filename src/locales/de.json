@@ -278,6 +278,7 @@
         "tapDart": "Tippe auf die Spitze von Dart {n}, dort wo er in der Scheibe steckt.",
         "done": "Alle drei Darts gesetzt. Zieh einen Punkt, um ihn zu korrigieren.",
         "dragHint": "Tippen zum Setzen · Punkt ziehen zum Anpassen",
+        "mouseHint": "Klicken zum Setzen · Punkt ziehen · Strg + Mausrad zoomt · mittlere Maustaste verschiebt",
         "zoomIn": "Hineinzoomen",
         "zoomOut": "Herauszoomen",
         "dart": "Dart {n}",
