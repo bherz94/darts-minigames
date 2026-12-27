@@ -301,7 +301,9 @@
             "carriedOver": "Scheibenpunkte vom letzten Foto übernommen. Prüfe die eingezeichnete Scheibe und zieh einen Punkt, falls er daneben liegt.",
             "outsideCrop": "Ein Punkt liegt im abgedunkelten Bereich. Das Modell sieht nur das mittlere Quadrat, daher kann dieses Foto nicht gelabelt werden. Überspring es.",
             "loadFailed": "{name} konnte nicht geöffnet werden.",
-            "saveFailed": "Speichern fehlgeschlagen: {error}"
+            "saveFailed": "Speichern fehlgeschlagen: {error}",
+            "unsupportedInsecure": "Zum Speichern der Labels braucht es eine sichere Seite, und diese Adresse ist keine. Öffne stattdessen {url} auf diesem PC (localhost gilt als sicher).",
+            "unsupportedBrowser": "Dieser Browser kann nicht in einen Ordner speichern. Nutze Chrome oder Edge am PC (in Brave ist es abgeschaltet, Firefox und Handys haben es nicht)."
         },
         "tapBull": "Tippe genau in die Mitte des Bulls. Damit liegt die Scheibenmitte fest.",
         "refine": "Drahtpunkte",

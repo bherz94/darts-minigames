@@ -633,6 +633,19 @@ export default function AutoScorePage() {
         </>
       )}
 
+      {!canLabel && (
+        <section className="mt-6 rounded-xl border border-violet-500/30 bg-violet-500/5 p-4">
+          <h2 className="text-base font-semibold text-violet-200">{t("autoscore.label.title")}</h2>
+          <p className="mt-1 text-xs text-slate-400">
+            {window.isSecureContext
+              ? t("autoscore.label.unsupportedBrowser")
+              : t("autoscore.label.unsupportedInsecure", {
+                  url: `http://localhost:${window.location.port}${window.location.pathname}#/autoscore`,
+                })}
+          </p>
+        </section>
+      )}
+
       {canLabel && (
         <section className="mt-6 rounded-xl border border-violet-500/30 bg-violet-500/5 p-4">
           <h2 className="text-base font-semibold text-violet-200">{t("autoscore.label.title")}</h2>

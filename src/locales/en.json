@@ -301,7 +301,9 @@
             "carriedOver": "Board points kept from the last photo. Check the drawn board and drag a point if it's off.",
             "outsideCrop": "A point is in the shaded area. The model only sees the centre square, so this photo can't be labelled. Skip it.",
             "loadFailed": "Couldn't open {name}.",
-            "saveFailed": "Saving failed: {error}"
+            "saveFailed": "Saving failed: {error}",
+            "unsupportedInsecure": "Saving labels needs a secure page, and this address isn't one. Open {url} on this PC instead (localhost counts as secure).",
+            "unsupportedBrowser": "This browser can't save into a folder. Use Chrome or Edge on a PC (Brave has it switched off, Firefox and phones don't have it)."
         },
         "tapBull": "Tap the exact centre of the bull. It pins down the middle of the board.",
         "refine": "Wire points",
