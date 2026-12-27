@@ -140,3 +140,10 @@ vite.config.ts.timestamp-*
 
 # Auto-scoring training photos and labels (kept local, never pushed)
 train_data/
+train_photos/
+
+# Model training (see training/README.md)
+training/.venv/
+__pycache__/
+*.pt
+public/models/speedtest.onnx

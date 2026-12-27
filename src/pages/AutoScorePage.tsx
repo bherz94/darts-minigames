@@ -422,7 +422,12 @@ export default function AutoScorePage() {
   return (
     <main className="mx-auto max-w-3xl px-4 py-6">
       <h1 className="text-2xl font-bold tracking-tight">{t("autoscore.title")}</h1>
-      <p className="mt-1 text-sm text-slate-400">{t("autoscore.subtitle")}</p>
+      <p className="mt-1 text-sm text-slate-400">
+        {t("autoscore.subtitle")}{" "}
+        <a href="#/autoscore/speed" className="text-cyan-300 underline-offset-2 hover:underline">
+          {t("autoscore.speed.link")} →
+        </a>
+      </p>
 
       <div className="mt-4 flex flex-wrap gap-2">
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-sm font-medium text-cyan-300 transition hover:bg-cyan-500/20">

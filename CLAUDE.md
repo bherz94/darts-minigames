@@ -62,7 +62,8 @@ src/
     TicTacToePage.tsx   # full tic-tac-toe game page (all game state + handlers)
     DartCounterPage.tsx # dart counter page (301/501, 2-6 players)
     DartHistoryPage.tsx # archive of finished matches — per-player aggregates + per-match tables
-    AutoScorePage.tsx   # #/autoscore photo test page (not linked from home) — tap 4 board points + up to 3 tips, see the score
+    AutoScorePage.tsx   # #/autoscore photo test page + training-label export — tap board points, bull, tips, see the score
+    AutoScoreSpeedPage.tsx # #/autoscore/speed — times public/models/speedtest.onnx with onnxruntime-web (WASM vs WebGPU)
   App.tsx               # root: TranslationProvider, Layout, page routing via currentPage state
   locales/
     en.json
@@ -208,6 +209,8 @@ The voice lines are English only; they are not part of the i18n system.
 Camera scoring as a second way to enter a visit. The plan lives in a separate build guide; step 2 (the photo test page) is in. The board is calibrated from four points on the **outer edge of the double ring**, on the wires 5|20, 13|6, 17|3, 8|11, in that order (`REFERENCE_POINTS`). Board coordinates are mm from the bull centre with y pointing **down**, like the image. `BOARD_RADII` are scoring boundaries at the **centre of each wire**: regulation 170 / 107 mm are to the outside of the wire, while the 8 mm ring widths and bull diameters are inside the wires, so the inner ring edges sit a wire thickness (`WIRE_MM`) further in than 162 / 99 — drawing them at 162 / 99 was visibly off on a real board. `AutoScorePage` keeps every point in the photo's natural pixel coordinates so they stay valid at any zoom and can be exported as training labels later. Its instructions sit *below* the photo on purpose: anything above it that changes height moves the photo under the finger between taps.
 
 The fit (`fitBoard`) is a Hartley-normalised least-squares homography over the four base taps, the bull centre and any extra wire crossings (`crossingPoint(k)`, matched by `nearestCrossing`), so single tap errors average out. Saved labels use the *fitted* board points, never the raw taps. Training images are the photo's **centre square** (`centreSquare` in `labels.ts`), not a crop around the board: once the model finds the board points itself, the app cannot know them before running it, so the crop must be one it can make blind.
+
+Training lives in `training/` (Python, own venv at `training/.venv`, see its README): `prepare_dataset.py` checks the labels and splits by session, `train.py` trains on the RTX 3060 with **flipping and mosaic off** (a mirrored board swaps which crossing is 5|20), `export_onnx.py` writes ONNX into `public/models/` with `nms=False` (YOLO26's NMS-free head; the default export is the raw grid). Photos, labels and runs stay in `train_data/`, which git ignores, as are `*.pt` and `public/models/speedtest.onnx`. `onnxruntime-web` is only ever loaded by dynamic `import()`, so it stays out of the main bundle; its `.wasm` is outside the PWA precache globs.
 
 Gestures: a tap places a point on release; a slide on empty photo scrolls natively; a slide on a point drags it with a magnifier. Grab areas are HTML divs over the SVG, not SVG shapes — Chrome ignores `touch-action` on elements inside an `<svg>`, so an SVG grab area lets the browser turn a drag into a scroll (`pointercancel`) a few moves in.
 

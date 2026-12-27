@@ -309,6 +309,25 @@
         "refine": "Drahtpunkte",
         "refineDone": "Fertig",
         "refineHint": "Tippe dort, wo ein Draht auf den äußeren Rand des Doppelrings trifft (die gestrichelten Kreise). Jeder weitere Punkt macht die Anpassung genauer. Tippe auf Fertig, wenn die eingezeichnete Scheibe auf den Drähten liegt.",
-        "fitQuality": "Scheibenanpassung: ±{mm} mm über {n} Punkte."
+        "fitQuality": "Scheibenanpassung: ±{mm} mm über {n} Punkte.",
+        "speed": {
+            "link": "Geschwindigkeitstest fürs Handy",
+            "title": "Geschwindigkeitstest",
+            "subtitle": "Wie schnell dieses Gerät einen Detektor in der Größe des Auto-Scorers ausführt.",
+            "secure": "Sichere Seite",
+            "webgpu": "WebGPU verfügbar",
+            "isolated": "Multithreading (cross-origin isolated)",
+            "cores": "CPU-Kerne",
+            "insecureHint": "WebGPU geht nur auf einer sicheren Seite. Öffne am Handy chrome://flags, aktiviere \"Insecure origins treated as secure\", trag die Adresse dieser Seite ein (z. B. http://192.168.178.7:4173) und starte Chrome neu.",
+            "run": "{backend} starten",
+            "running": "Läuft…",
+            "median": "Median aus {n} Durchläufen",
+            "range": "Schnellster – langsamster",
+            "first": "Erster Durchlauf",
+            "load": "Modell laden",
+            "output": "Ausgabe",
+            "noModel": "Kein Modell unter models/speedtest.onnx. Zuerst training/export_onnx.py am PC ausführen.",
+            "explain": "Das Modell ist untrainiert, aber die Geschwindigkeit hängt von Größe und Eingabe ab, nicht von den Gewichten. Unter ~300 ms pro Foto reicht locker fürs Zählen nach jeder Aufnahme; der Live-Modus braucht deutlich weniger."
+        }
     }
 }
