@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "../hooks/useTranslation";
 import { centreSquare, isInsideCrop, parseYoloLabels, sampleStem, toYoloLabels } from "../autoscore/labels";
-import { BULL_CENTRE, createImageMapper } from "../autoscore/boardGeometry";
+import { BULL_CENTRE, createImageMapper, type Point } from "../autoscore/boardGeometry";
+import { FINE_WIDTH, alignPhotos, mapToNext, photoThumb, type Alignment } from "../autoscore/align";
 import {
   hasLabel,
   pickDatasetFolder,
@@ -39,6 +40,8 @@ export default function AutoScorePage() {
 
   const imgRef = useRef<HTMLImageElement>(null);
   const urlRef = useRef<string | null>(null);
+  // Greyscale thumbnails of the photo on screen, to align the next photo against.
+  const thumbRef = useRef<ReturnType<typeof photoThumb>>(null);
 
   // Revoke the last object URL when the page goes away.
   useEffect(() => () => {
@@ -64,6 +67,14 @@ export default function AutoScorePage() {
       const width = img.naturalWidth;
       const height = img.naturalHeight;
       setPhoto({ url, width, height, stem: sampleStem(file.name) });
+      const prevThumb = thumbRef.current;
+      let thumb: ReturnType<typeof photoThumb> = null;
+      try {
+        thumb = photoThumb(img);
+      } catch {
+        thumb = null;
+      }
+      thumbRef.current = thumb;
       // A photo labelled before opens with its saved points, ready to correct.
       const saved = savedLabels ? parseYoloLabels(savedLabels, centreSquare(width, height)) : null;
       if (saved?.boardPoints) {
@@ -77,8 +88,34 @@ export default function AutoScorePage() {
         return;
       }
       const previous = keepBoardPoints && photo ? board.saved(photo.width, photo.height) : null;
-      const kept = board.startPhoto(width, height, previous);
-      setStatus(kept ? { kind: "info", text: t("autoscore.label.carriedOver") } : null);
+      // The camera's framing jumps between shots (autofocus zooms by up to ~2 %),
+      // so the carried-over points follow the photo instead of staying put.
+      let aligned: Alignment | null = null;
+      let carried = previous;
+      if (previous && prevThumb && thumb && previous.width === width && previous.height === height) {
+        aligned = alignPhotos(prevThumb, thumb);
+        const a = aligned;
+        const move = (p: Point) => mapToNext(p, a, width, height, FINE_WIDTH);
+        carried = {
+          ...previous,
+          calibration: previous.calibration.map(move),
+          bull: previous.bull && move(previous.bull),
+          extras: previous.extras.map((e) => ({ ...e, p: move(e.p) })),
+        };
+      }
+      const kept = board.startPhoto(width, height, carried);
+      if (!kept) setStatus(null);
+      else if (!aligned) setStatus({ kind: "info", text: t("autoscore.label.carriedOver") });
+      else {
+        const k = width / FINE_WIDTH;
+        setStatus({
+          kind: "info",
+          text: t("autoscore.label.carriedAligned", {
+            zoom: `${aligned.scale <= 1 ? "+" : "−"}${(Math.abs(1 / aligned.scale - 1) * 100).toFixed(1)}`,
+            shift: Math.round(Math.hypot(aligned.tx, aligned.ty) * k),
+          }),
+        });
+      }
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);

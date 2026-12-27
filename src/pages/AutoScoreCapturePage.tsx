@@ -8,6 +8,7 @@ import {
   updateTrigger,
   type Thumb,
 } from "../autoscore/stillTrigger";
+import { lockFocus, type FocusLock } from "../autoscore/cameraFocus";
 
 // #/autoscore/capture — collects training photos hands-free. The phone films the
 // board; whenever the picture changes and then settles (a dart landed, the darts
@@ -50,6 +51,7 @@ export default function AutoScoreCapturePage() {
   const [fullRes, setFullRes] = useState(true);
   const [sensitivity, setSensitivity] = useState<Sensitivity>("normal");
   const [metrics, setMetrics] = useState({ motion: 0, scene: 0 });
+  const [focus, setFocus] = useState<FocusLock | "focusing" | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -72,6 +74,7 @@ export default function AutoScoreCapturePage() {
     streamRef.current?.getTracks().forEach((tr) => tr.stop());
     streamRef.current = null;
     captureRef.current = null;
+    setFocus(null);
     void wakeRef.current?.release().catch(() => {});
     wakeRef.current = null;
     setRunning(false);
@@ -127,6 +130,7 @@ export default function AutoScoreCapturePage() {
       trigger.current = createTriggerState();
       setRunning(true);
       setPaused(false);
+      void focusNow(track);
       try {
         const r = await fetch(PING_URL);
         const body = r.ok && (r.headers.get("content-type") ?? "").includes("json") ? await r.json() : null;
@@ -137,6 +141,23 @@ export default function AutoScoreCapturePage() {
     } catch (e) {
       setError(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
       stop();
+    }
+  }
+
+  /**
+   * Focuses on the board and holds it there, so autofocus cannot change the
+   * framing between photos. No photos are taken meanwhile, and the trigger starts
+   * fresh afterwards — the refocus itself must not count as a change.
+   */
+  async function focusNow(track = streamRef.current?.getVideoTracks()[0]) {
+    if (!track || busy.current) return;
+    busy.current = true;
+    setFocus("focusing");
+    try {
+      setFocus(await lockFocus(track));
+    } finally {
+      trigger.current = createTriggerState();
+      busy.current = false;
     }
   }
 
@@ -337,6 +358,32 @@ export default function AutoScoreCapturePage() {
                 {t(`autoscore.capture.sens.${s}`)}
               </button>
             ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={
+                focus === "focusing" || focus === null
+                  ? "text-slate-300"
+                  : focus.kind === "locked"
+                    ? "text-emerald-300"
+                    : "text-amber-200"
+              }
+            >
+              {focus === "focusing" || focus === null
+                ? t("autoscore.capture.focusing")
+                : focus.kind === "unsupported"
+                  ? t("autoscore.capture.focusUnsupported")
+                  : focus.distance !== null
+                    ? t("autoscore.capture.focusLockedAt", { m: focus.distance.toFixed(2) })
+                    : t("autoscore.capture.focusLocked")}
+            </span>
+            <button
+              onClick={() => void focusNow()}
+              disabled={focus === "focusing"}
+              className="rounded-lg bg-slate-800 px-3 py-1 text-slate-200 disabled:opacity-40"
+            >
+              🎯 {t("autoscore.capture.refocus")}
+            </button>
           </div>
           {hasStills && (
             <label className="flex items-center gap-2 text-slate-300">

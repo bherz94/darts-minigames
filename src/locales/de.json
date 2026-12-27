@@ -297,8 +297,9 @@
             "saveNext": "Speichern & weiter",
             "skip": "Überspringen",
             "keys": "Enter speichert · Rücktaste macht rückgängig · ← / → voriges / nächstes Foto",
-        "back": "Zurück",
-        "loadedSaved": "Gespeicherte Labels geladen. Korrigiere, was falsch ist, und speichere erneut – das überschreibt die alten Labels.",
+            "back": "Zurück",
+            "carriedAligned": "Scheibenpunkte vom letzten Foto übernommen und an dieses angepasst (Zoom {zoom} %, Versatz {shift} px). Prüfe die eingezeichnete Scheibe und zieh einen Punkt, falls er daneben liegt.",
+            "loadedSaved": "Gespeicherte Labels geladen. Korrigiere, was falsch ist, und speichere erneut – das überschreibt die alten Labels.",
             "saved": "{name} gespeichert ({n} Darts).",
             "batchDone": "Alle Fotos dieses Stapels sind gelabelt.",
             "carriedOver": "Scheibenpunkte vom letzten Foto übernommen. Prüfe die eingezeichnete Scheibe und zieh einen Punkt, falls er daneben liegt.",
@@ -369,6 +370,11 @@
                 "high": "Hoch"
             },
             "fullRes": "Fotos in voller Auflösung (langsamer; aus = Videobilder)",
+            "focusing": "Stelle auf die Scheibe scharf…",
+            "focusLocked": "Fokus fixiert",
+            "focusLockedAt": "Fokus fixiert auf {m} m",
+            "focusUnsupported": "Diese Kamera kann den Fokus nicht fixieren – der Bildausschnitt kann zwischen Fotos leicht springen.",
+            "refocus": "Neu scharfstellen",
             "video": "Video",
             "metrics": "Bewegung {motion} · Änderung seit dem letzten Foto {scene}",
             "explain": "Halte das ganze Board im gestrichelten Quadrat: Nur dieser Teil wird fürs Training genutzt. Erhöhe die Empfindlichkeit, wenn ein Dart verpasst wird, senke sie, wenn grundlos Fotos entstehen. Fotos mit Personen kannst du beim Labeln überspringen."

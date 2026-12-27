@@ -297,8 +297,9 @@
             "saveNext": "Save labels & next",
             "skip": "Skip",
             "keys": "Enter saves · Backspace undoes · ← / → previous / next photo",
-        "back": "Back",
-        "loadedSaved": "Saved labels loaded. Fix what's wrong and save again — it overwrites the old labels.",
+            "back": "Back",
+            "carriedAligned": "Board points kept from the last photo and lined up with this one (zoom {zoom} %, shift {shift} px). Check the drawn board and drag a point if it's off.",
+            "loadedSaved": "Saved labels loaded. Fix what's wrong and save again — it overwrites the old labels.",
             "saved": "Saved {name} ({n} darts).",
             "batchDone": "All photos in this batch are labelled.",
             "carriedOver": "Board points kept from the last photo. Check the drawn board and drag a point if it's off.",
@@ -369,6 +370,11 @@
                 "high": "High"
             },
             "fullRes": "Full-resolution photos (slower; off = video frames)",
+            "focusing": "Focusing on the board…",
+            "focusLocked": "Focus locked",
+            "focusLockedAt": "Focus locked at {m} m",
+            "focusUnsupported": "This camera can't lock its focus — framing may jump a little between photos.",
+            "refocus": "Refocus",
             "video": "Video",
             "metrics": "Movement {motion} · change since last photo {scene}",
             "explain": "Keep the whole board inside the dashed square: that is the part training uses. Raise the sensitivity if a dart is missed, lower it if photos are taken for nothing. Photos with people in them can be skipped when labelling."
