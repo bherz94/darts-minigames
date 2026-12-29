@@ -9,11 +9,14 @@ Writes:
     <out>/labels/{train,val}/<stem>.txt
     <out>/darts.yaml
 
-The split is by session, not by photo: photos taken within the same hour
-(read from the file name the phone gave them) go to the same side, because
-two shots of the same setup a minute apart are near-duplicates and would make
-the validation score look better than the model is. It is also stable: adding
-photos later never moves an existing session to the other side.
+The split is by block, not by photo: photos are sorted by the time in their
+file name and cut into blocks of consecutive shots (a new block after a pause
+of more than BLOCK_GAP_S, or every BLOCK_SIZE photos). Each block goes to one
+side, because the photos of one visit are near-duplicates (one more dart each)
+and would make the validation score look better than the model is. Every
+VAL_EVERY-th block goes to validation, so it samples every camera position and
+dart set. Blocks are counted from the oldest photo, so adding newer photos
+later never moves an existing photo to the other side.
 
 Usage:
     python prepare_dataset.py [--labelled DIR] [--out DIR] [--val 0.15]
@@ -22,11 +25,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import re
 import shutil
 import sys
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 from PIL import Image
@@ -36,24 +39,37 @@ CLASS_NAMES = ["tip", "board_5_20", "board_13_6", "board_17_3", "board_8_11"]
 BOARD_CLASSES = {1, 2, 3, 4}
 MAX_TIPS = 3
 
-# photo_2026-12-27_07-46-22, PXL_20261227_074622123, IMG_20261227_074622, ...
-SESSION_PATTERNS = [
-    re.compile(r"(\d{4})-?(\d{2})-?(\d{2})[_-](\d{2})"),
-]
+BLOCK_SIZE = 12  # about four visits of three darts
+BLOCK_GAP_S = 120
+
+# capture_2026-12-27_14-20-09-123, photo_2026-12-27_07-46-22, PXL_20261227_074622123, ...
+TIME_PATTERN = re.compile(r"(\d{4})-?(\d{2})-?(\d{2})[_-](\d{2})-?(\d{2})-?(\d{2})")
 
 
-def session_of(stem: str) -> str:
-    """The date and hour a photo was taken, or the stem itself if unknown."""
-    for pattern in SESSION_PATTERNS:
-        m = pattern.search(stem)
-        if m:
-            return "".join(m.groups())
-    return stem
+def taken_at(stem: str) -> datetime | None:
+    m = TIME_PATTERN.search(stem)
+    if not m:
+        return None
+    try:
+        return datetime(*(int(g) for g in m.groups()))
+    except ValueError:
+        return None
 
 
-def is_val(session: str, val_fraction: float) -> bool:
-    h = int(hashlib.sha1(session.encode()).hexdigest()[:8], 16)
-    return (h % 10_000) / 10_000 < val_fraction
+def assign_blocks(stems: list[str]) -> dict[str, int]:
+    """Block number per stem: consecutive shots, split at pauses and every BLOCK_SIZE photos."""
+    timed = sorted(stems, key=lambda s: (taken_at(s) or datetime.max, s))
+    blocks: dict[str, int] = {}
+    block, size, last = 0, 0, None
+    for stem in timed:
+        t = taken_at(stem)
+        gap = t is None or last is None or (t - last).total_seconds() > BLOCK_GAP_S
+        if blocks and (gap or size >= BLOCK_SIZE):
+            block, size = block + 1, 0
+        blocks[stem] = block
+        size += 1
+        last = t
+    return blocks
 
 
 def check_label(path: Path) -> list[str]:
@@ -90,7 +106,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--labelled", type=Path, default=REPO / "train_data" / "labelled")
     parser.add_argument("--out", type=Path, default=REPO / "train_data" / "dataset")
-    parser.add_argument("--val", type=float, default=0.15, help="share of sessions used for validation")
+    parser.add_argument("--val", type=float, default=0.15, help="share of blocks used for validation")
     args = parser.parse_args()
 
     images_dir = args.labelled / "images"
@@ -99,7 +115,7 @@ def main() -> int:
         print(f"No labels folder at {labels_dir}", file=sys.stderr)
         return 1
 
-    good: list[tuple[Path, Path, str]] = []
+    good: list[tuple[Path, Path]] = []
     bad = 0
     for label in sorted(labels_dir.glob("*.txt")):
         image = images_dir / f"{label.stem}.jpg"
@@ -114,7 +130,7 @@ def main() -> int:
             bad += 1
             print(f"SKIP {label.stem}: " + "; ".join(problems))
             continue
-        good.append((image, label, session_of(label.stem)))
+        good.append((image, label))
 
     if not good:
         print("Nothing usable to split.", file=sys.stderr)
@@ -127,18 +143,16 @@ def main() -> int:
         for split in ("train", "val"):
             (args.out / sub / split).mkdir(parents=True)
 
-    sessions = {s for _, _, s in good}
-    val_sessions = {s for s in sessions if is_val(s, args.val)}
-    # With very few sessions the hash can put everything on one side; force one each way.
-    if len(sessions) >= 2 and not val_sessions:
-        val_sessions = {sorted(sessions)[0]}
-    if len(sessions) >= 2 and val_sessions == sessions:
-        val_sessions.discard(sorted(sessions)[0])
+    blocks = assign_blocks([label.stem for _, label in good])
+    n_blocks = len(set(blocks.values()))
+    val_every = max(2, round(1 / args.val))
+    # Offset 3 so the oldest block (often a one-off test shot) stays in training.
+    val_blocks = {b for b in range(n_blocks) if b % val_every == 3 % val_every}
 
     split_counts: Counter[str] = Counter()
     tip_counts: Counter[str] = Counter()
-    for image, label, session in good:
-        split = "val" if session in val_sessions else "train"
+    for image, label in good:
+        split = "val" if blocks[label.stem] in val_blocks else "train"
         shutil.copy2(image, args.out / "images" / split / image.name)
         shutil.copy2(label, args.out / "labels" / split / label.name)
         split_counts[split] += 1
@@ -149,12 +163,12 @@ def main() -> int:
     yaml.write_text(f"path: {args.out.resolve().as_posix()}\ntrain: images/train\nval: images/val\nnames:\n{names}\n")
 
     print(
-        f"{len(good)} photos in {len(sessions)} sessions"
+        f"{len(good)} photos in {n_blocks} blocks"
         f" -> train {split_counts['train']} ({tip_counts['train']} tips),"
         f" val {split_counts['val']} ({tip_counts['val']} tips); {bad} skipped"
     )
     if split_counts["val"] == 0:
-        print("Warning: no validation photos yet (needs photos from at least 2 sessions).")
+        print("Warning: no validation photos yet (needs at least 4 blocks of photos).")
     print(f"Wrote {yaml}")
     return 0
 
